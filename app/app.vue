@@ -92,7 +92,18 @@ async function go(next = "", push = true) {
 function sync() {
   void go(location.hash.slice(1), false);
 }
+function fitKeyboard() {
+  const viewport = window.visualViewport;
+  if (!viewport || viewport.scale !== 1) return;
+  document.documentElement.style.setProperty(
+    "--viewport",
+    viewport.height + "px",
+  );
+  if (thread.value?.top === null) bottom();
+}
 onMounted(() => {
+  fitKeyboard();
+  window.visualViewport?.addEventListener("resize", fitKeyboard);
   try {
     threads.value = restore(localStorage.getItem(key) || "{}");
     const locale = localStorage.getItem(key + ".locale");
@@ -105,13 +116,14 @@ onMounted(() => {
   window.addEventListener("pagehide", leave);
 });
 onUnmounted(() => {
+  window.visualViewport?.removeEventListener("resize", fitKeyboard);
   for (const a of active.values()) a.abort();
   window.removeEventListener("popstate", sync);
   window.removeEventListener("pagehide", leave);
 });
-function leave(){
-  for (const controller of active.values())controller.abort()
-  if(Object.keys(threads.value).length)save()
+function leave() {
+  for (const controller of active.values()) controller.abort();
+  if (Object.keys(threads.value).length) save();
 }
 function clearData() {
   if (!confirm(t("confirm"))) return;
@@ -168,8 +180,13 @@ async function send(message?: string, retry = false) {
       const { done, value } = await reader.read();
       if (done) break;
       // A scroll event may arrive a frame after the user moved the viewport.
-      const pane = log.value
-      if (id.value === who && pane && pane.scrollHeight-pane.scrollTop-pane.clientHeight>22) chat.top=pane.scrollTop
+      const pane = log.value;
+      if (
+        id.value === who &&
+        pane &&
+        pane.scrollHeight - pane.scrollTop - pane.clientHeight > 22
+      )
+        chat.top = pane.scrollTop;
       turn.reply += value;
       await nextTick();
       if (id.value === who && chat.top === null) bottom();
@@ -275,6 +292,8 @@ function enter(e: KeyboardEvent) {
               <p
                 v-if="turn.reply || turn.status === 'stream'"
                 class="bubble response"
+                aria-live="polite"
+                :aria-busy="turn.status === 'stream'"
               >
                 {{ turn.reply || "…" }}
               </p>

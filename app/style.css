@@ -77,7 +77,7 @@ p {
 .shell {
   display: grid;
   grid-template-columns: clamp(225px, 20vw, 300px) 1fr;
-  height: 100dvh;
+  height: var(--viewport, 100dvh);
 }
 aside {
   background: #141715;

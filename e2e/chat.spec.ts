@@ -24,9 +24,12 @@ test("search, cancel, retry, switch, restore and clear", async ({ page }) => {
   await expect(reply).toContainText("Salt");
   await expect(page.locator(".log")).not.toContainText("ledger");
   await page.goBack();
-  await page.locator(".recents:visible button, .quick:visible button").filter({hasText:"Nyla"}).click();
+  await page
+    .locator(".recents:visible button, .quick:visible button")
+    .filter({ hasText: "Nyla" })
+    .click();
   await expect(reply).toContainText("last page", { timeout: 8000 });
-  await expect(page.locator(".retry")).toBeVisible({timeout:8000});
+  await expect(page.locator(".retry")).toBeVisible({ timeout: 8000 });
   await page.reload();
   await expect(page.locator("textarea")).toHaveValue("a draft");
   await expect(reply).toContainText("last page");
@@ -73,4 +76,22 @@ test("restores a reading position and keeps it during streaming", async ({
   expect(await log.evaluate((e) => e.scrollTop)).toBe(235);
   await page.reload();
   await expect.poll(() => log.evaluate((e) => e.scrollTop)).toBe(235);
+});
+test("localized controls and narrow screens", async ({ page }) => {
+  await page.goto("/");
+  await page.setViewportSize({ width: 320, height: 698 });
+  for (const lang of ["de", "ru"]) {
+    await page.locator("select").selectOption(lang);
+    await page.getByRole("searchbox").fill("zzzz123");
+    await expect(page.locator(".none")).toBeVisible();
+    await page.locator(".none button").click();
+    await page.locator(".poster").first().click();
+    await expect(page.locator("textarea")).toBeInViewport();
+    expect(
+      await page
+        .locator("main")
+        .evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThan(2);
+    await page.locator("header button").first().click();
+  }
 });

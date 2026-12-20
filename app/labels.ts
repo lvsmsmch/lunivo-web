@@ -12,9 +12,9 @@ export const labels = {
   popular: line("Most popular", "Am beliebtesten", "Популярные"),
   demo: line("Scripted demo", "Skript-Demo", "Сценарное демо"),
   info: line(
-    "Prepared replies. Chats stay in this browser.",
-    "Vorbereitete Antworten. Chats bleiben in diesem Browser.",
-    "Ответы заготовлены заранее. История хранится в браузере.",
+    "The demo server sends scripted replies. History is saved in this browser.",
+    "Der Demoserver sendet vorbereitete Antworten. Der Verlauf bleibt im Browser.",
+    "Сервер демо присылает готовые ответы. История хранится в браузере.",
   ),
   clear: line("Clear local data", "Lokale Daten löschen", "Очистить данные"),
   confirm: line(
