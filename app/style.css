@@ -615,3 +615,7 @@ form button:hover {
     transform: none;
   }
 }
+form textarea:focus-visible,
+.search input:focus-visible {
+  outline: none;
+}
