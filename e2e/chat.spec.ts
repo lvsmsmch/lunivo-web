@@ -1,0 +1,76 @@
+import { test, expect } from "@playwright/test";
+test("search, cancel, retry, switch, restore and clear", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/");
+  const first = page.locator(".poster").first();
+  await page.getByText("Most popular").click();
+  await expect(first).toContainText("Selene");
+  await page.getByRole("searchbox").fill("Nyla");
+  await first.click();
+  await page.getByText("Open the ledger").click();
+  const reply = page.locator(".response").last();
+  await expect(reply).toContainText("ink");
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(page.getByText("Reply stopped")).toBeVisible();
+  await page.locator(".retry").click();
+  await expect(reply).toContainText("still");
+  await page.locator("textarea").fill("a draft");
+  await page.locator("header button").first().click();
+  await page.getByRole("searchbox").fill("Dante");
+  await first.click();
+  await page.locator("textarea").fill("Hello");
+  await page.locator("textarea").press("Enter");
+  await expect(reply).toContainText("Salt");
+  await expect(page.locator(".log")).not.toContainText("ledger");
+  await page.goBack();
+  await page.locator(".recents:visible button, .quick:visible button").filter({hasText:"Nyla"}).click();
+  await expect(reply).toContainText("last page", { timeout: 8000 });
+  await expect(page.locator(".retry")).toBeVisible({timeout:8000});
+  await page.reload();
+  await expect(page.locator("textarea")).toHaveValue("a draft");
+  await expect(reply).toContainText("last page");
+  await page.route("**/api/chat", (route) => route.abort());
+  await page.locator("textarea").press("Enter");
+  await expect(page.getByText("Reply failed")).toBeVisible();
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Clear local data" }).first().click();
+  await expect(first).toBeVisible();
+  expect(
+    await page.evaluate(() => localStorage.getItem("lunivo.stories.v1")),
+  ).toBeNull();
+  expect(errors).toEqual([]);
+});
+test("restores a reading position and keeps it during streaming", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    if (!localStorage.length)
+      localStorage.setItem(
+        "lunivo.stories.v1",
+        JSON.stringify({
+          nyla: {
+            draft: "",
+            top: 140,
+            updated: 1,
+            turns: Array.from({ length: 10 }, () => ({
+              text: "hello",
+              reply: "A long story ".repeat(20),
+              status: "done",
+            })),
+          },
+        }),
+      );
+  });
+  await page.goto("/#nyla");
+  const log = page.locator(".log");
+  await expect.poll(() => log.evaluate((e) => e.scrollTop)).toBe(140);
+  await page.locator("textarea").fill("Hello");
+  await page.locator("textarea").press("Enter");
+  await expect(page.locator(".response").last()).toContainText("Hey");
+  await log.evaluate((e) => (e.scrollTop = 235));
+  await expect(page.locator(".retry")).toBeVisible({ timeout: 8000 });
+  expect(await log.evaluate((e) => e.scrollTop)).toBe(235);
+  await page.reload();
+  await expect.poll(() => log.evaluate((e) => e.scrollTop)).toBe(235);
+});
