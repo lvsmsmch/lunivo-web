@@ -1,0 +1,381 @@
+<script setup lang="ts">
+import {
+  Orbit,
+  Compass,
+  MessagesSquare,
+  Trash2,
+  Globe2,
+  Search,
+  Flame,
+  ChartNoAxesColumn,
+  ArrowUpRight,
+  ArrowLeft,
+  ArrowUp,
+  ArrowDown,
+  Square,
+  RefreshCw,
+  Clapperboard,
+} from "@lucide/vue";
+import { cast, rank, type Lang } from "../shared/stories";
+import { fresh, restore, type Threads, type Turn } from "./threads";
+import { labels } from "./labels";
+const lang = ref<Lang>("en");
+const t = (key: keyof typeof labels) => labels[key][lang.value];
+useHead(() => ({ htmlAttrs: { lang: lang.value } }));
+const id = ref(""),
+  filter = ref(""),
+  popular = ref(false);
+const threads = ref<Threads>({});
+const storageError = ref(false);
+const current = computed(() => cast.find((c) => c.id === id.value));
+const thread = computed(() => threads.value[id.value]);
+const results = computed(() =>
+  rank(popular.value).filter((c) =>
+    [c.name, c.genre[lang.value], c.role[lang.value]]
+      .join(" ")
+      .toLowerCase()
+      .includes(filter.value.toLowerCase().trim()),
+  ),
+);
+const recent = computed(() =>
+  cast
+    .filter((c) => threads.value[c.id])
+    .sort(
+      (a, b) => threads.value[b.id]!.updated - threads.value[a.id]!.updated,
+    ),
+);
+const active = new Map<string, AbortController>();
+const log = ref<HTMLElement>(),
+  box = ref<HTMLTextAreaElement>(),
+  heading = ref<HTMLElement>();
+const last = computed(() => thread.value?.turns.at(-1)),
+  busy = computed(() => last.value?.status === "stream");
+const key = "lunivo.stories.v1";
+function save() {
+  try {
+    localStorage.setItem(key, JSON.stringify(threads.value));
+    localStorage.setItem(key + ".locale", lang.value);
+  } catch {
+    storageError.value = true;
+  }
+}
+function remember() {
+  const el = log.value;
+  if (el && thread.value) {
+    thread.value.top =
+      el.scrollHeight - el.scrollTop - el.clientHeight < 22
+        ? null
+        : el.scrollTop;
+    save();
+  }
+}
+function bottom() {
+  if (thread.value) thread.value.top = null;
+  if (log.value) log.value.scrollTop = log.value.scrollHeight;
+}
+async function go(next = "", push = true) {
+  remember();
+  if (!cast.some((c) => c.id === next)) next = "";
+  if (push && id.value !== next)
+    history.pushState(null, "", next ? "#" + next : location.pathname);
+  id.value = next;
+  if (next) {
+    threads.value[next] ??= fresh();
+    threads.value[next]!.updated = Date.now();
+    save();
+  }
+  await nextTick();
+  if (log.value)
+    log.value.scrollTop = thread.value?.top ?? log.value.scrollHeight;
+  heading.value?.focus({ preventScroll: true });
+}
+function sync() {
+  void go(location.hash.slice(1), false);
+}
+onMounted(() => {
+  try {
+    threads.value = restore(localStorage.getItem(key) || "{}");
+    const locale = localStorage.getItem(key + ".locale");
+    if (locale === "de" || locale === "ru") lang.value = locale;
+  } catch {
+    storageError.value = true;
+  }
+  sync();
+  window.addEventListener("popstate", sync);
+  window.addEventListener("pagehide", leave);
+});
+onUnmounted(() => {
+  for (const a of active.values()) a.abort();
+  window.removeEventListener("popstate", sync);
+  window.removeEventListener("pagehide", leave);
+});
+function leave(){
+  for (const controller of active.values())controller.abort()
+  if(Object.keys(threads.value).length)save()
+}
+function clearData() {
+  if (!confirm(t("confirm"))) return;
+  for (const a of active.values()) a.abort();
+  active.clear();
+  threads.value = {};
+  filter.value = "";
+  lang.value = "en";
+  popular.value = false;
+  history.replaceState(null, "", location.pathname);
+  id.value = "";
+  try {
+    localStorage.removeItem(key);
+    localStorage.removeItem(key + ".locale");
+    storageError.value = false;
+  } catch {
+    storageError.value = true;
+  }
+}
+async function send(message?: string, retry = false) {
+  const chat = thread.value,
+    who = id.value;
+  if (!chat || active.has(who)) return;
+  const text = (message ?? chat.draft).trim();
+  if (!text) return;
+  if (retry) chat.turns.pop();
+  else if (message === undefined) chat.draft = "";
+  const controller = new AbortController();
+  active.set(who, controller);
+  const turn: Turn = reactive({ text, reply: "", status: "stream" });
+  chat.turns.push(turn);
+  chat.updated = Date.now();
+  save();
+  await nextTick();
+  if (id.value === who) {
+    bottom();
+    box.value?.focus({ preventScroll: true });
+  }
+  try {
+    const result = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: who,
+        text,
+        lang: lang.value,
+        turn: chat.turns.length - 1,
+      }),
+      signal: controller.signal,
+    });
+    if (!result.ok || !result.body) throw Error();
+    const reader = result.body.pipeThrough(new TextDecoderStream()).getReader();
+    while (!controller.signal.aborted) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      // A scroll event may arrive a frame after the user moved the viewport.
+      const pane = log.value
+      if (id.value === who && pane && pane.scrollHeight-pane.scrollTop-pane.clientHeight>22) chat.top=pane.scrollTop
+      turn.reply += value;
+      await nextTick();
+      if (id.value === who && chat.top === null) bottom();
+    }
+    turn.status = controller.signal.aborted
+      ? "stopped"
+      : turn.reply
+        ? "done"
+        : "error";
+  } catch {
+    turn.status = controller.signal.aborted ? "stopped" : "error";
+  } finally {
+    if (active.get(who) === controller) {
+      active.delete(who);
+      save();
+      await nextTick();
+      if (id.value === who && chat.top === null) bottom();
+    }
+  }
+}
+function enter(e: KeyboardEvent) {
+  if (!e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    void send();
+  }
+}
+</script>
+<template>
+  <div class="shell" :class="{ talking: current }">
+    <aside>
+      <button class="logo" @click="go()"><Orbit />Lunivo</button>
+      <button class="nav" :class="{ selected: !current }" @click="go()">
+        <Compass />{{ t("discover") }}
+      </button>
+      <h2><MessagesSquare />{{ t("chats") }}</h2>
+      <p v-if="!recent.length" class="empty">{{ t("empty") }}</p>
+      <div class="recents">
+        <button
+          v-for="c in recent"
+          :key="c.id"
+          :class="{ selected: c.id === id }"
+          @click="go(c.id)"
+        >
+          <img :src="'/' + c.id + '.jpg'" alt="" ><span
+            >{{ c.name
+            }}<small>{{
+              threads[c.id]?.draft ||
+              threads[c.id]?.turns.at(-1)?.reply ||
+              c.genre[lang]
+            }}</small></span
+          >
+        </button>
+      </div>
+      <div class="foot">
+        <strong><Clapperboard />{{ t("demo") }}</strong>
+        <p>{{ t("info") }}</p>
+        <button @click="clearData"><Trash2 />{{ t("clear") }}</button>
+      </div>
+    </aside>
+    <main>
+      <header>
+        <button v-if="current" :aria-label="t('discover')" @click="go()">
+          <ArrowLeft />
+        </button>
+        <img v-if="current" :src="'/' + id + '.jpg'" alt="" >
+        <h1 ref="heading" tabindex="-1">
+          {{ current?.name || t("discover") }}
+        </h1>
+        <label v-if="!current" class="search"
+          ><Search /><input
+            v-model="filter"
+            type="search"
+            :aria-label="t('search')"
+            :placeholder="t('search')"
+        ></label>
+        <label class="locale"
+          ><Globe2 /><select
+            v-model="lang"
+            :aria-label="t('lang')"
+            @change="save"
+          >
+            <option value="en">EN</option>
+            <option value="de">DE</option>
+            <option value="ru">RU</option>
+          </select></label
+        >
+        <button class="mobile" :aria-label="t('clear')" @click="clearData">
+          <Trash2 />
+        </button>
+      </header>
+      <p v-if="storageError" role="alert">{{ t("storage") }}</p>
+      <div v-if="current && thread" class="chat">
+        <div :key="id" ref="log" class="log" tabindex="0" @scroll="remember">
+          <div class="messages">
+            <div class="intro">
+              <img :src="'/' + id + '.jpg'" alt="" >
+              <h2>{{ current.name }}</h2>
+              <p>{{ current.role[lang] }}</p>
+            </div>
+            <p class="bubble">{{ current.opening[lang] }}</p>
+            <template v-for="(turn, i) in thread.turns" :key="i">
+              <p class="bubble mine">{{ turn.text }}</p>
+              <p
+                v-if="turn.reply || turn.status === 'stream'"
+                class="bubble response"
+              >
+                {{ turn.reply || "…" }}
+              </p>
+              <small
+                v-if="turn.status === 'error' || turn.status === 'stopped'"
+                role="status"
+                >{{ t(turn.status) }}</small
+              >
+            </template>
+            <button
+              v-if="last && !busy"
+              class="retry"
+              @click="send(last.text, true)"
+            >
+              <RefreshCw />{{ t("retry") }}
+            </button>
+          </div>
+        </div>
+        <div class="compose">
+          <button
+            v-if="thread.top !== null"
+            class="down"
+            :aria-label="t('latest')"
+            @click="bottom"
+          >
+            <ArrowDown />
+          </button>
+          <div v-if="!thread.turns.length" class="suggestions">
+            <button
+              v-for="c in current.choices"
+              :key="c.en"
+              @click="send(c[lang])"
+            >
+              {{ c[lang] }}
+            </button>
+          </div>
+          <form @submit.prevent="send()">
+            <textarea
+              ref="box"
+              v-model="thread.draft"
+              :aria-label="t('input')"
+              :placeholder="t('input')"
+              rows="1"
+              maxlength="1200"
+              @input="save"
+              @keydown.enter="enter"
+            />
+            <button
+              v-if="busy"
+              type="button"
+              :aria-label="t('stop')"
+              @click="active.get(id)?.abort()"
+            >
+              <Square fill="currentColor" />
+            </button>
+            <button
+              v-else
+              type="submit"
+              :disabled="!thread.draft.trim()"
+              :aria-label="t('send')"
+            >
+              <ArrowUp />
+            </button>
+          </form>
+          <small>{{ t("demo") }} · {{ t("info") }}</small>
+        </div>
+      </div>
+      <section v-else>
+        <p class="mobile note">{{ t("demo") }} · {{ t("info") }}</p>
+        <div v-if="recent.length" class="mobile quick">
+          <button v-for="c in recent" :key="c.id" @click="go(c.id)">
+            <img :src="'/' + c.id + '.jpg'" alt="" >{{ c.name }}
+          </button>
+        </div>
+        <div class="filters">
+          <button :aria-pressed="!popular" @click="popular = false">
+            <Flame />{{ t("trend") }}</button
+          ><button :aria-pressed="popular" @click="popular = true">
+            <ChartNoAxesColumn />{{ t("popular") }}
+          </button>
+        </div>
+        <div v-if="!results.length" class="none">
+          {{ t("none") }}<button @click="filter = ''">{{ t("reset") }}</button>
+        </div>
+        <div class="grid">
+          <button
+            v-for="c in results"
+            :key="c.id"
+            class="poster"
+            @click="go(c.id)"
+          >
+            <img :src="'/' + c.id + '.jpg'" alt="" >
+            <span class="tag">{{ c.genre[lang] }}</span><span class="arrow"
+              ><ArrowUpRight
+            /></span>
+            <strong>{{ c.name }}</strong><span class="role">{{
+              c.role[lang]
+            }}</span>
+          </button>
+        </div>
+      </section>
+    </main>
+  </div>
+</template>
