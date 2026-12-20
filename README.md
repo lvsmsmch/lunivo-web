@@ -13,7 +13,7 @@ npm ci
 npm run dev
 ```
 
-Open [localhost:3100](http://localhost:3100). Enter sends a message. Shift+Enter inserts a newline. Return to Discover to open another chat. Use Clear local data to erase saved history and drafts.
+Open [localhost:3100](http://localhost:3100). Enter sends a message. Shift+Enter inserts a newline. Return to Discover to open another chat. Use Restart story to reset just the current conversation or Clear local data to erase all saved history and drafts. Use the arrows in Today’s spotlight to step through the featured characters.
 
 ## Verify
 
@@ -48,7 +48,7 @@ flowchart LR
 
 ## Assets
 
-Dante, Jin, Max, Nyla, Selene and Zoe use Lunivo's existing store portrait set. The launcher icon comes from the Android app. These images are project assets and are not licensed for third-party redistribution. All conversations here are fictional. Manrope is served locally via Fontsource (OFL 1.1). Lucide supplies icons.
+Dante, Jin, Max, Nyla, Selene and Zoe use Lunivo's existing store portrait set. The launcher icon, colorful wordmark and Poster styling follow the Android app. The six backgrounds come from Lunivo’s chat cover collection. These images are project assets and are not licensed for third-party redistribution. All conversations here are fictional. Sofia Sans and Sofia Sans Extra Condensed are served locally via Fontsource (OFL 1.1). Lucide supplies icons.
 
 ## Mobile view
 

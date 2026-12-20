@@ -95,3 +95,40 @@ test("localized controls and narrow screens", async ({ page }) => {
     await page.locator("header button").first().click();
   }
 });
+test("spotlight, draft persistence and restarting only the active conversation", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.locator(".wordmark:visible")).toHaveCount(1);
+  await page.getByRole("button", { name: "Next character" }).click();
+  const hero = page.locator(".hero");
+  await expect(hero).toContainText("Dante");
+  await hero.press("ArrowRight");
+  await expect(hero).toContainText("Zoe");
+  await hero.click();
+  await expect(page.locator("main")).toHaveCSS("background-image", /zoe\.webp/);
+  await page.locator("textarea").fill("remember this");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => JSON.parse(localStorage.getItem("lunivo.stories.v1")!).zoe.draft,
+      ),
+    )
+    .toEqual("remember this");
+  await page.locator("header button").first().click();
+  await page.locator(".poster").first().click();
+  await page.locator(".suggestions button").last().click();
+  await expect(page.locator(".response")).toContainText("Careful");
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Restart story" }).click();
+  await expect(page.locator(".bubble")).toHaveCount(1);
+  await expect(page.locator(".suggestions button")).toHaveCount(2);
+  await page.reload();
+  await expect(page.locator(".suggestions button")).toHaveCount(2);
+  await page.locator("header button").first().click();
+  await page
+    .locator(".recents:visible button, .quick:visible button")
+    .filter({ hasText: "Zoe" })
+    .click();
+  await expect(page.locator("textarea")).toHaveValue("remember this");
+});

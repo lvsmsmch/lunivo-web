@@ -1,5 +1,19 @@
 import { line } from "../shared/stories";
 export const labels = {
+  spotlight: line("Today's spotlight", "Heute im Fokus", "В центре внимания"),
+  chat: line("Chat", "Chat", "В чат"),
+  next: line("Next character", "Nächste Figur", "Следующий персонаж"),
+  previous: line(
+    "Previous character",
+    "Vorherige Figur",
+    "Предыдущий персонаж",
+  ),
+  restart: line("Restart story", "Neu starten", "Начать заново"),
+  restartConfirm: line(
+    "Clear this chat and its draft to start over?",
+    "Diesen Chat und Entwurf löschen und neu starten?",
+    "Удалить историю и черновик этого чата и начать заново?",
+  ),
   discover: line("Discover", "Entdecken", "Обзор"),
   chats: line("Your chats", "Deine Chats", "Мои чаты"),
   empty: line(

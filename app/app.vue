@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {
-  Orbit,
+  RotateCcw,
   Compass,
   MessagesSquare,
   Trash2,
@@ -16,6 +16,8 @@ import {
   RefreshCw,
   Clapperboard,
 } from "@lucide/vue";
+import Brand from "./LunivoBrand.vue";
+import Spotlight from "./StorySpotlight.vue";
 import { cast, rank, type Lang } from "../shared/stories";
 import { fresh, restore, type Threads, type Turn } from "./threads";
 import { labels } from "./labels";
@@ -45,6 +47,8 @@ const recent = computed(() =>
     ),
 );
 const active = new Map<string, AbortController>();
+const pane = ref<HTMLElement>();
+let catalogTop = 0;
 const log = ref<HTMLElement>(),
   box = ref<HTMLTextAreaElement>(),
   heading = ref<HTMLElement>();
@@ -75,6 +79,7 @@ function bottom() {
 }
 async function go(next = "", push = true) {
   remember();
+  if (!id.value && pane.value) catalogTop = pane.value.scrollTop;
   if (!cast.some((c) => c.id === next)) next = "";
   if (push && id.value !== next)
     history.pushState(null, "", next ? "#" + next : location.pathname);
@@ -85,6 +90,7 @@ async function go(next = "", push = true) {
     save();
   }
   await nextTick();
+  if (pane.value) pane.value.scrollTop = next ? 0 : catalogTop;
   if (log.value)
     log.value.scrollTop = thread.value?.top ?? log.value.scrollHeight;
   heading.value?.focus({ preventScroll: true });
@@ -124,6 +130,15 @@ onUnmounted(() => {
 function leave() {
   for (const controller of active.values()) controller.abort();
   if (Object.keys(threads.value).length) save();
+}
+function restart() {
+  const who = id.value;
+  if (!who || !confirm(t("restartConfirm"))) return;
+  active.get(who)?.abort();
+  active.delete(who);
+  threads.value[who] = { ...fresh(), updated: Date.now() };
+  save();
+  box.value?.focus({ preventScroll: true });
 }
 function clearData() {
   if (!confirm(t("confirm"))) return;
@@ -180,13 +195,13 @@ async function send(message?: string, retry = false) {
       const { done, value } = await reader.read();
       if (done) break;
       // A scroll event may arrive a frame after the user moved the viewport.
-      const pane = log.value;
+      const viewport = log.value;
       if (
         id.value === who &&
-        pane &&
-        pane.scrollHeight - pane.scrollTop - pane.clientHeight > 22
+        viewport &&
+        viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 22
       )
-        chat.top = pane.scrollTop;
+        chat.top = viewport.scrollTop;
       turn.reply += value;
       await nextTick();
       if (id.value === who && chat.top === null) bottom();
@@ -215,9 +230,9 @@ function enter(e: KeyboardEvent) {
 }
 </script>
 <template>
-  <div class="shell" :class="{ talking: current }">
+  <div class="shell" :class="{ talking: !!current }">
     <aside>
-      <button class="logo" @click="go()"><Orbit />Lunivo</button>
+      <button class="logo" @click="go()"><Brand /></button>
       <button class="nav" :class="{ selected: !current }" @click="go()">
         <Compass />{{ t("discover") }}
       </button>
@@ -246,14 +261,28 @@ function enter(e: KeyboardEvent) {
         <button @click="clearData"><Trash2 />{{ t("clear") }}</button>
       </div>
     </aside>
-    <main>
+    <main
+      ref="pane"
+      :style="
+        current
+          ? {
+              backgroundImage:
+                'linear-gradient(#0b0a0977,#0b0a092b 55%,#0b0a0980),url(/scenes/' +
+                id +
+                '.webp)',
+            }
+          : {}
+      "
+    >
       <header>
         <button v-if="current" :aria-label="t('discover')" @click="go()">
           <ArrowLeft />
         </button>
         <img v-if="current" :src="'/' + id + '.jpg'" alt="" >
+        <Brand v-if="!current" class="mobile" />
         <h1 ref="heading" tabindex="-1">
           {{ current?.name || t("discover") }}
+          <small v-if="current">{{ current.genre[lang] }}</small>
         </h1>
         <label v-if="!current" class="search"
           ><Search /><input
@@ -262,11 +291,20 @@ function enter(e: KeyboardEvent) {
             :aria-label="t('search')"
             :placeholder="t('search')"
         ></label>
+        <button
+          v-if="current"
+          class="restart"
+          :aria-label="t('restart')"
+          :title="t('restart')"
+          @click="restart"
+        >
+          <RotateCcw />
+        </button>
         <label class="locale"
           ><Globe2 /><select
             v-model="lang"
             :aria-label="t('lang')"
-            @change="save"
+            @change="nextTick(save)"
           >
             <option value="en">EN</option>
             <option value="de">DE</option>
@@ -281,14 +319,18 @@ function enter(e: KeyboardEvent) {
       <div v-if="current && thread" class="chat">
         <div :key="id" ref="log" class="log" tabindex="0" @scroll="remember">
           <div class="messages">
-            <div class="intro">
-              <img :src="'/' + id + '.jpg'" alt="" >
-              <h2>{{ current.name }}</h2>
-              <p>{{ current.role[lang] }}</p>
+            <div class="speaker">
+              <img :src="'/' + id + '.jpg'" alt="" >{{ current.name }}
             </div>
             <p class="bubble">{{ current.opening[lang] }}</p>
             <template v-for="(turn, i) in thread.turns" :key="i">
               <p class="bubble mine">{{ turn.text }}</p>
+              <div
+                v-if="turn.reply || turn.status === 'stream'"
+                class="speaker"
+              >
+                <img :src="'/' + id + '.jpg'" alt="" >{{ current.name }}
+              </div>
               <p
                 v-if="turn.reply || turn.status === 'stream'"
                 class="bubble response"
@@ -338,7 +380,7 @@ function enter(e: KeyboardEvent) {
               :placeholder="t('input')"
               rows="1"
               maxlength="1200"
-              @input="save"
+              @input="nextTick(save)"
               @keydown.enter="enter"
             />
             <button
@@ -368,6 +410,7 @@ function enter(e: KeyboardEvent) {
             <img :src="'/' + c.id + '.jpg'" alt="" >{{ c.name }}
           </button>
         </div>
+        <Spotlight v-if="!filter.trim()" :lang="lang" @open="go" />
         <div class="filters">
           <button :aria-pressed="!popular" @click="popular = false">
             <Flame />{{ t("trend") }}</button
@@ -383,15 +426,16 @@ function enter(e: KeyboardEvent) {
             v-for="c in results"
             :key="c.id"
             class="poster"
+            :data-id="c.id"
             @click="go(c.id)"
           >
             <img :src="'/' + c.id + '.jpg'" alt="" >
-            <span class="tag">{{ c.genre[lang] }}</span><span class="arrow"
-              ><ArrowUpRight
-            /></span>
-            <strong>{{ c.name }}</strong><span class="role">{{
-              c.role[lang]
-            }}</span>
+            <span class="bio">
+              <strong>{{ c.name }}</strong>
+              <span class="tag">{{ c.genre[lang] }}</span>
+              <span class="role">{{ c.role[lang] }}</span>
+            </span>
+            <ArrowUpRight />
           </button>
         </div>
       </section>

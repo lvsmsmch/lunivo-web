@@ -3,7 +3,11 @@ export default defineNuxtConfig({
   devtools: { enabled: false },
   telemetry: false,
   modules: ["@nuxt/eslint"],
-  css: ["@fontsource-variable/manrope", "~/style.css"],
+  css: [
+    "@fontsource-variable/sofia-sans",
+    "@fontsource-variable/sofia-sans-extra-condensed",
+    "~/style.css",
+  ],
   app: {
     head: {
       title: "Lunivo • Story chats",
