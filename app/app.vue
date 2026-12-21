@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  UserRound,
   RotateCcw,
   Compass,
   MessagesSquare,
@@ -16,12 +17,70 @@ import {
   RefreshCw,
   Clapperboard,
 } from "@lucide/vue";
+import LiveHome from "./LiveHome.vue";
+import AccountDialog from "./AccountDialog.vue";
+import { words, request, LiveError } from "./liveClient";
+import type { Site, Profile } from "../shared/live";
 import Brand from "./LunivoBrand.vue";
 import Spotlight from "./StorySpotlight.vue";
 import { cast, rank, type Lang } from "../shared/stories";
 import { fresh, restore, type Threads, type Turn } from "./threads";
 import { labels } from "./labels";
 const lang = ref<Lang>("en");
+const account = ref<InstanceType<typeof AccountDialog>>();
+const enabled = ref(false);
+const guests = ref(false),
+  joining = ref(false),
+  guestError = ref("");
+async function joinGuest() {
+  if (joining.value) return;
+  joining.value = true;
+  guestError.value = "";
+  try {
+    const { profile } = await request<{ profile: Profile }>("guest");
+    signed(profile);
+  } catch (e) {
+    if (e instanceof LiveError && e.status === 409) await getAccount();
+    else
+      guestError.value =
+        words[e instanceof LiveError && e.status === 429 ? "limit" : "failed"][
+          lang.value
+        ];
+  } finally {
+    joining.value = false;
+  }
+}
+const profile = ref<Profile>();
+const expired = ref(false);
+const offline = ref(false);
+async function getAccount() {
+  try {
+    const result = await fetch("/api/live", { cache: "no-store" });
+    if (!result.ok) throw Error();
+    const site: Site = await result.json();
+    enabled.value = site.enabled;
+    guests.value = !!site.guests;
+    profile.value = site.profile;
+    offline.value = false;
+  } catch {
+    offline.value = true;
+  }
+}
+function signed(user: Profile) {
+  remember();
+  for (const controller of active.values()) controller.abort();
+  profile.value = user;
+  guestError.value = "";
+  expired.value = false;
+  history.replaceState(null, "", location.pathname);
+  id.value = "";
+}
+function exit(timedOut: boolean) {
+  profile.value = undefined;
+  expired.value = timedOut;
+  history.replaceState(null, "", location.pathname);
+}
+
 const t = (key: keyof typeof labels) => labels[key][lang.value];
 useHead(() => ({ htmlAttrs: { lang: lang.value } }));
 const id = ref(""),
@@ -96,7 +155,7 @@ async function go(next = "", push = true) {
   heading.value?.focus({ preventScroll: true });
 }
 function sync() {
-  void go(location.hash.slice(1), false);
+  if (!profile.value) void go(location.hash.slice(1), false);
 }
 function fitKeyboard() {
   const viewport = window.visualViewport;
@@ -118,15 +177,21 @@ onMounted(() => {
     storageError.value = true;
   }
   sync();
+  void getAccount();
   window.addEventListener("popstate", sync);
   window.addEventListener("pagehide", leave);
+  window.addEventListener("pageshow", restoreSession);
 });
 onUnmounted(() => {
   window.visualViewport?.removeEventListener("resize", fitKeyboard);
   for (const a of active.values()) a.abort();
   window.removeEventListener("popstate", sync);
   window.removeEventListener("pagehide", leave);
+  window.removeEventListener("pageshow", restoreSession);
 });
+function restoreSession(e: PageTransitionEvent) {
+  if (e.persisted) location.reload();
+}
 function leave() {
   for (const controller of active.values()) controller.abort();
   if (Object.keys(threads.value).length) save();
@@ -230,7 +295,13 @@ function enter(e: KeyboardEvent) {
 }
 </script>
 <template>
-  <div class="shell" :class="{ talking: !!current }">
+  <LiveHome
+    v-if="profile"
+    v-model:lang="lang"
+    :profile="profile"
+    @exit="exit"
+  />
+  <div v-else class="shell" :class="{ talking: !!current }">
     <aside>
       <button class="logo" @click="go()"><Brand /></button>
       <button class="nav" :class="{ selected: !current }" @click="go()">
@@ -300,6 +371,15 @@ function enter(e: KeyboardEvent) {
         >
           <RotateCcw />
         </button>
+        <button
+          v-if="!current && enabled"
+          class="signin"
+          :disabled="joining"
+          :aria-label="words.signIn[lang]"
+          @click="account?.show()"
+        >
+          <UserRound /><span>{{ words.signIn[lang] }}</span>
+        </button>
         <label class="locale"
           ><Globe2 /><select
             v-model="lang"
@@ -315,6 +395,17 @@ function enter(e: KeyboardEvent) {
           <Trash2 />
         </button>
       </header>
+      <AccountDialog
+        v-if="enabled"
+        ref="account"
+        :lang="lang"
+        @signed="signed"
+      />
+      <p v-if="expired" role="alert">{{ words.expired[lang] }}</p>
+      <p v-if="offline" role="alert">
+        {{ words.failed[lang] }}
+        <button @click="getAccount">{{ t("retry") }}</button>
+      </p>
       <p v-if="storageError" role="alert">{{ t("storage") }}</p>
       <div v-if="current && thread" class="chat">
         <div :key="id" ref="log" class="log" tabindex="0" @scroll="remember">
@@ -404,7 +495,26 @@ function enter(e: KeyboardEvent) {
         </div>
       </div>
       <section v-else>
-        <p class="mobile note">{{ t("demo") }} · {{ t("info") }}</p>
+        <div v-if="guests" class="guest-entry">
+          <div>
+            <p>
+              {{ words.guestNotice[lang] }}
+              <a
+                href="https://lunivo.q7apps.online/privacy/"
+                target="_blank"
+                rel="noopener noreferrer"
+                >{{ words.privacy[lang] }}</a
+              >
+            </p>
+            <p v-if="guestError" role="alert">{{ guestError }}</p>
+          </div>
+          <button :disabled="joining" @click="joinGuest">
+            {{ joining ? "…" : words.asGuest[lang] }}
+          </button>
+        </div>
+        <p :class="{ mobile: !guests }" class="note">
+          {{ t("demo") }} · {{ t("info") }}
+        </p>
         <div v-if="recent.length" class="mobile quick">
           <button v-for="c in recent" :key="c.id" @click="go(c.id)">
             <img :src="'/' + c.id + '.jpg'" alt="" >{{ c.name }}

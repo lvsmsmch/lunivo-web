@@ -1,6 +1,6 @@
 # Lunivo Web
 
-Explore six interactive stories in English, German and Russian. Open **Nyla**, choose a direction, stop the reply, retry it and switch to **Dante**. Your conversations and drafts are separate.
+[Lunivo Web](https://web.lunivo.q7apps.online/) offers live conversations alongside a standalone demo. In the demo, explore six interactive stories in English, German and Russian. Open **Nyla**, choose a direction, stop the reply, retry it and switch to **Dante**. Your conversations and drafts are separate.
 
 ![Lunivo desktop catalogue](docs/discover.png)
 
@@ -32,12 +32,24 @@ Playwright starts the production build on loopback port 3101 in desktop and phon
 
 ```mermaid
 flowchart LR
+  Discover -->|Explicit sign-in or guest action| Live[Nuxt /api/live]
+  Live <-->|Server-side session and updates| Ktor[Lunivo service]
   Discover --> Thread[Per-character conversation]
   Thread <-->|History, drafts, position| Local[Browser storage]
   Thread -->|Current message, character, turn, locale| Endpoint[Nuxt POST /api/chat]
   Endpoint --> Provider[Scripted provider]
   Provider -->|Cancellable text stream| Thread
 ```
+
+## Live text chat
+
+The local default is the scripted experience. Set `NUXT_LUNIVO_ORIGIN` to the exact HTTPS origin without a trailing slash and `NUXT_LUNIVO_MODE` to one of the following values to activate live access.
+
+- `accounts` enables email and password login, signup with an email code, discovery, search, one-to-one history and streaming replies using the app allowance.
+- `subscribers` requires the existing subscription flag from the app.
+- `guests` adds an explicit guest button. It requires Vercel ingress and a matching private `WEB_GUEST_KEY` on Ktor and the web server. The backend reserves each generation attempt, including a new reply, against UTC daily limits of 10 per guest, 30 per network and 100 across web guests. Refresh and stream reconnection are free. The network key uses a daily HMAC of the Vercel address (IPv4 or an IPv6 /64). Shared connections can share a limit. Clearing cookies loses the guest session.
+
+Session tokens are held in Secure, HttpOnly, SameSite=Strict host-only cookies. Guest access lasts 30 days or until logout. The server requires a matching origin, JSON and a custom header for mutations. Conversations are stored by Lunivo, and live drafts stay in memory. The web client displays incremental text snapshots. Pausing the display does not cancel server generation. Group conversations, images, billing and external identity providers remain in the mobile app.
 
 ## Demo limits and privacy
 
@@ -48,7 +60,7 @@ flowchart LR
 
 ## Assets
 
-Dante, Jin, Max, Nyla, Selene and Zoe use Lunivo's existing store portrait set. The launcher icon, colorful wordmark and Poster styling follow the Android app. The six backgrounds come from Lunivo’s chat cover collection. These images are project assets and are not licensed for third-party redistribution. All conversations here are fictional. Sofia Sans and Sofia Sans Extra Condensed are served locally via Fontsource (OFL 1.1). Lucide supplies icons.
+Dante, Jin, Max, Nyla, Selene and Zoe use Lunivo's existing store portrait set. The launcher icon, colorful wordmark and Poster styling follow the Android app. The six backgrounds come from Lunivo’s chat cover collection. These images are project assets and are not licensed for third-party redistribution. The local stories are fictional. Sofia Sans and Sofia Sans Extra Condensed are served locally via Fontsource (OFL 1.1). Lucide supplies icons.
 
 ## Mobile view
 
