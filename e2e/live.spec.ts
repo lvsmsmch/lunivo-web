@@ -12,7 +12,8 @@ test("guest chat keeps a single streamed reply, quota and open thread after relo
     description: "A test",
   };
   const thread = { id: "chat1", person, updated: "2026-02-01" };
-  let joined = false;
+  let joined = false,
+    exhausted = false;
   const messages: object[] = [];
   function profile() {
     return {
@@ -21,7 +22,7 @@ test("guest chat keeps a single streamed reply, quota and open thread after relo
       canChat: true,
       subscriber: false,
       quota: {
-        remaining: messages.length ? 9 : 10,
+        remaining: exhausted ? 0 : messages.length ? 9 : 10,
         resetsAt: "2030-01-01T00:00:00Z",
       },
     };
@@ -49,6 +50,7 @@ test("guest chat keeps a single streamed reply, quota and open thread after relo
       case "history":
         return route.fulfill({ json: { messages } });
       case "send": {
+        if (exhausted) return route.fulfill({ status: 429 });
         const base = {
           chatId: thread.id,
           isCompleted: true,
@@ -86,6 +88,14 @@ test("guest chat keeps a single streamed reply, quota and open thread after relo
   await expect(page.locator(".live .compose small")).toContainText(
     "Messages left 9",
   );
+  exhausted = true;
+  await page.locator(".live textarea").fill("Keep this draft");
+  await page.locator(".live .compose button[type=submit]").click();
+  await expect(page.locator(".live .compose small")).toContainText(
+    "Messages left 0",
+  );
+  await expect(page.locator(".live textarea")).toHaveValue("Keep this draft");
+  await expect(page.locator(".live .bubble.mine")).toHaveCount(1);
   await page.reload();
   await expect(page.locator(".live .bubble.mine")).toHaveText(
     "A private message",

@@ -20,6 +20,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   draft: [value: string];
   expired: [];
+  refresh: [];
   sent: [];
   quota: [value: Quota];
 }>();
@@ -176,6 +177,7 @@ async function send(retry = false) {
     box.value?.focus({ preventScroll: true });
     void watchReply(last.value!);
   } catch (e) {
+    if (!gone && e instanceof LiveError && e.status === 429) emit("refresh");
     failed(e);
   } finally {
     busy.value = false;

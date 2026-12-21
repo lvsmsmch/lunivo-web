@@ -1016,8 +1016,10 @@ button.signin:not(:disabled):hover,
 .live .speaker {
   overflow-wrap: anywhere;
 }
-.live .talking h1 {
-  max-width: 45vw;
+.live.talking h1 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 @media (max-width: 1100px) {
   .signin {
@@ -1041,12 +1043,15 @@ button.signin:not(:disabled):hover,
   }
 }
 @media (max-width: 420px) {
+  .live header .wordmark,
   header:has(.signin) .wordmark {
     font-size: 32px;
   }
+  .live header .locale,
   header:has(.signin) .locale {
     padding-inline: 6px;
   }
+  .live header .locale svg,
   header:has(.signin) .locale svg {
     display: none;
   }

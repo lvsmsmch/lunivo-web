@@ -18,11 +18,28 @@ import { LiveError, request, words } from "./liveClient";
 import type { Lang } from "../shared/stories";
 import type { Conversation, Person, Profile, Directory } from "../shared/live";
 const props = defineProps<{ profile: Profile }>();
-const emit = defineEmits<{ exit: [expired: boolean] }>();
+const emit = defineEmits<{ exit: [expired: boolean]; refresh: [] }>();
 const lang = defineModel<Lang>("lang", { required: true });
 const t = (k: keyof typeof labels) => labels[k][lang.value];
 const w = (k: keyof typeof words) => words[k][lang.value];
 const quota = ref(props.profile.quota);
+watch(
+  () => props.profile.quota,
+  (next) => {
+    quota.value = next;
+  },
+);
+watch(
+  () => quota.value?.resetsAt,
+  (reset, _, cleanup) => {
+    if (!reset) return;
+    const wait = Date.parse(reset) - Date.now() + 1500;
+    if (wait < 0 || wait > 86410000) return;
+    const timer = setTimeout(() => emit("refresh"), wait);
+    cleanup(() => clearTimeout(timer));
+  },
+  { immediate: true },
+);
 const allowance = computed(() => {
   if (!quota.value) return "";
   const time = new Date(quota.value.resetsAt).toLocaleTimeString(lang.value, {
@@ -271,6 +288,7 @@ onUnmounted(() => {
         :draft="drafts[current.id] || ''"
         @quota="quota = $event"
         @draft="drafts[current.id] = $event"
+        @refresh="emit('refresh')"
         @expired="emit('exit', true)"
         @sent="promote(current)"
       />

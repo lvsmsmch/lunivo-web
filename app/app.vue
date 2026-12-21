@@ -53,20 +53,30 @@ async function joinGuest() {
 const profile = ref<Profile>();
 const expired = ref(false);
 const offline = ref(false);
+let accountRequest = 0;
+let changes: BroadcastChannel | undefined;
+function refreshVisible() {
+  if (document.visibilityState === "visible" && profile.value)
+    void getAccount();
+}
 async function getAccount() {
+  const requestId = ++accountRequest;
   try {
     const result = await fetch("/api/live", { cache: "no-store" });
     if (!result.ok) throw Error();
     const site: Site = await result.json();
+    if (requestId !== accountRequest) return;
     enabled.value = site.enabled;
     guests.value = !!site.guests;
     profile.value = site.profile;
     offline.value = false;
   } catch {
-    offline.value = true;
+    if (requestId === accountRequest) offline.value = true;
   }
 }
 function signed(user: Profile) {
+  accountRequest++;
+  changes?.postMessage("session");
   remember();
   for (const controller of active.values()) controller.abort();
   profile.value = user;
@@ -76,6 +86,8 @@ function signed(user: Profile) {
   id.value = "";
 }
 function exit(timedOut: boolean) {
+  accountRequest++;
+  if (!timedOut) changes?.postMessage("session");
   profile.value = undefined;
   expired.value = timedOut;
   history.replaceState(null, "", location.pathname);
@@ -178,6 +190,14 @@ onMounted(() => {
   }
   sync();
   void getAccount();
+  document.addEventListener("visibilitychange", refreshVisible);
+  if ("BroadcastChannel" in window) {
+    changes = new BroadcastChannel("lunivo-session");
+    changes.onmessage = () => {
+      profile.value = undefined;
+      void getAccount();
+    };
+  }
   window.addEventListener("popstate", sync);
   window.addEventListener("pagehide", leave);
   window.addEventListener("pageshow", restoreSession);
@@ -185,6 +205,8 @@ onMounted(() => {
 onUnmounted(() => {
   window.visualViewport?.removeEventListener("resize", fitKeyboard);
   for (const a of active.values()) a.abort();
+  changes?.close();
+  document.removeEventListener("visibilitychange", refreshVisible);
   window.removeEventListener("popstate", sync);
   window.removeEventListener("pagehide", leave);
   window.removeEventListener("pageshow", restoreSession);
@@ -297,8 +319,10 @@ function enter(e: KeyboardEvent) {
 <template>
   <LiveHome
     v-if="profile"
+    :key="profile.username + profile.guest"
     v-model:lang="lang"
     :profile="profile"
+    @refresh="getAccount"
     @exit="exit"
   />
   <div v-else class="shell" :class="{ talking: !!current }">
