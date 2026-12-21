@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   UserRound,
+  X,
   RotateCcw,
   Compass,
   MessagesSquare,
@@ -17,10 +18,11 @@ import {
   RefreshCw,
   Clapperboard,
 } from "@lucide/vue";
+import Feed from "./DiscoverFeed.vue";
 import LiveHome from "./LiveHome.vue";
 import AccountDialog from "./AccountDialog.vue";
 import { words, request, LiveError } from "./liveClient";
-import type { Site, Profile } from "../shared/live";
+import type { Site, Profile, Person } from "../shared/live";
 import Brand from "./LunivoBrand.vue";
 import Spotlight from "./StorySpotlight.vue";
 import { cast, rank, type Lang } from "../shared/stories";
@@ -51,6 +53,26 @@ async function joinGuest() {
   }
 }
 const profile = ref<Profile>();
+const choice = ref<Person>(),
+  start = ref<Person>(),
+  prompt = ref<HTMLDialogElement>(),
+  demo = ref(false);
+async function preview(person: Person) {
+  choice.value = person;
+  guestError.value = "";
+  await nextTick();
+  prompt.value?.showModal();
+}
+function login() {
+  prompt.value?.close();
+  account.value?.show();
+}
+function chooseDemo(value: boolean) {
+  demo.value = value;
+  filter.value = "";
+  if (pane.value) pane.value.scrollTop = 0;
+}
+
 const expired = ref(false);
 const offline = ref(false);
 let accountRequest = 0;
@@ -79,6 +101,9 @@ function signed(user: Profile) {
   changes?.postMessage("session");
   remember();
   for (const controller of active.values()) controller.abort();
+  start.value = choice.value;
+  choice.value = undefined;
+  demo.value = false;
   profile.value = user;
   guestError.value = "";
   expired.value = false;
@@ -89,6 +114,8 @@ function exit(timedOut: boolean) {
   accountRequest++;
   if (!timedOut) changes?.postMessage("session");
   profile.value = undefined;
+  start.value = undefined;
+  choice.value = undefined;
   expired.value = timedOut;
   history.replaceState(null, "", location.pathname);
 }
@@ -126,6 +153,13 @@ const log = ref<HTMLElement>(),
 const last = computed(() => thread.value?.turns.at(-1)),
   busy = computed(() => last.value?.status === "stream");
 const key = "lunivo.stories.v1";
+watch(lang, () => {
+  try {
+    localStorage.setItem(key + ".locale", lang.value);
+  } catch {
+    storageError.value = true;
+  }
+});
 function save() {
   try {
     localStorage.setItem(key, JSON.stringify(threads.value));
@@ -184,7 +218,13 @@ onMounted(() => {
   try {
     threads.value = restore(localStorage.getItem(key) || "{}");
     const locale = localStorage.getItem(key + ".locale");
-    if (locale === "de" || locale === "ru") lang.value = locale;
+    if (
+      locale === "de" ||
+      locale === "ru" ||
+      locale === "es" ||
+      locale === "uk"
+    )
+      lang.value = locale;
   } catch {
     storageError.value = true;
   }
@@ -322,18 +362,35 @@ function enter(e: KeyboardEvent) {
     :key="profile.username + profile.guest"
     v-model:lang="lang"
     :profile="profile"
+    :start="start"
     @refresh="getAccount"
     @exit="exit"
   />
-  <div v-else class="shell" :class="{ talking: !!current }">
+  <div
+    v-else
+    class="shell"
+    :class="{ talking: !!current, preview: guests && !demo && !current }"
+  >
     <aside>
-      <button class="logo" @click="go()"><Brand /></button>
+      <button
+        class="logo"
+        @click="
+          chooseDemo(false);
+          go();
+        "
+      >
+        <Brand />
+      </button>
       <button class="nav" :class="{ selected: !current }" @click="go()">
         <Compass />{{ t("discover") }}
       </button>
-      <h2><MessagesSquare />{{ t("chats") }}</h2>
-      <p v-if="!recent.length" class="empty">{{ t("empty") }}</p>
-      <div class="recents">
+      <h2 v-if="!guests || demo || current">
+        <MessagesSquare />{{ t("chats") }}
+      </h2>
+      <p v-if="(!guests || demo || current) && !recent.length" class="empty">
+        {{ t("empty") }}
+      </p>
+      <div v-if="!guests || demo || current" class="recents">
         <button
           v-for="c in recent"
           :key="c.id"
@@ -350,7 +407,7 @@ function enter(e: KeyboardEvent) {
           >
         </button>
       </div>
-      <div class="foot">
+      <div v-if="!guests || demo || current" class="foot">
         <strong><Clapperboard />{{ t("demo") }}</strong>
         <p>{{ t("info") }}</p>
         <button @click="clearData"><Trash2 />{{ t("clear") }}</button>
@@ -375,13 +432,14 @@ function enter(e: KeyboardEvent) {
         </button>
         <img v-if="current" :src="'/' + id + '.jpg'" alt="" >
         <Brand v-if="!current" class="mobile" />
-        <h1 ref="heading" tabindex="-1">
-          {{ current?.name || t("discover") }}
+        <h1 v-if="current" ref="heading" tabindex="-1">
+          {{ current.name }}
           <small v-if="current">{{ current.genre[lang] }}</small>
         </h1>
         <label v-if="!current" class="search"
           ><Search /><input
             v-model="filter"
+            maxlength="50"
             type="search"
             :aria-label="t('search')"
             :placeholder="t('search')"
@@ -395,12 +453,26 @@ function enter(e: KeyboardEvent) {
         >
           <RotateCcw />
         </button>
+        <div v-if="guests && !demo && !current" class="guest-entry">
+          <button
+            :disabled="joining"
+            @click="
+              choice = undefined;
+              prompt?.showModal();
+            "
+          >
+            {{ words.asGuest[lang] }}
+          </button>
+        </div>
         <button
           v-if="!current && enabled"
           class="signin"
           :disabled="joining"
           :aria-label="words.signIn[lang]"
-          @click="account?.show()"
+          @click="
+            choice = undefined;
+            account?.show();
+          "
         >
           <UserRound /><span>{{ words.signIn[lang] }}</span>
         </button>
@@ -413,9 +485,16 @@ function enter(e: KeyboardEvent) {
             <option value="en">EN</option>
             <option value="de">DE</option>
             <option value="ru">RU</option>
+            <option value="uk">UK</option>
+            <option value="es">ES</option>
           </select></label
         >
-        <button class="mobile" :aria-label="t('clear')" @click="clearData">
+        <button
+          v-if="!guests || demo || current"
+          class="mobile"
+          :aria-label="t('clear')"
+          @click="clearData"
+        >
           <Trash2 />
         </button>
       </header>
@@ -519,59 +598,124 @@ function enter(e: KeyboardEvent) {
         </div>
       </div>
       <section v-else>
-        <div v-if="guests" class="guest-entry">
-          <div>
-            <p>
-              {{ words.guestNotice[lang] }}
-              <a
-                href="https://lunivo.q7apps.online/privacy/"
-                target="_blank"
-                rel="noopener noreferrer"
-                >{{ words.privacy[lang] }}</a
-              >
-            </p>
-            <p v-if="guestError" role="alert">{{ guestError }}</p>
-          </div>
-          <button :disabled="joining" @click="joinGuest">
-            {{ joining ? "…" : words.asGuest[lang] }}
-          </button>
-        </div>
-        <p :class="{ mobile: !guests }" class="note">
-          {{ t("demo") }} · {{ t("info") }}
-        </p>
-        <div v-if="recent.length" class="mobile quick">
-          <button v-for="c in recent" :key="c.id" @click="go(c.id)">
-            <img :src="'/' + c.id + '.jpg'" alt="" >{{ c.name }}
-          </button>
-        </div>
-        <Spotlight v-if="!filter.trim()" :lang="lang" @open="go" />
-        <div class="filters">
-          <button :aria-pressed="!popular" @click="popular = false">
-            <Flame />{{ t("trend") }}</button
-          ><button :aria-pressed="popular" @click="popular = true">
-            <ChartNoAxesColumn />{{ t("popular") }}
-          </button>
-        </div>
-        <div v-if="!results.length" class="none">
-          {{ t("none") }}<button @click="filter = ''">{{ t("reset") }}</button>
-        </div>
-        <div class="grid">
-          <button
-            v-for="c in results"
-            :key="c.id"
-            class="poster"
-            :data-id="c.id"
-            @click="go(c.id)"
+        <template v-if="guests && !demo">
+          <dialog
+            ref="prompt"
+            class="auth guest-dialog"
+            :aria-label="words.asGuest[lang]"
+            @cancel="joining && $event.preventDefault()"
           >
-            <img :src="'/' + c.id + '.jpg'" alt="" >
-            <span class="bio">
-              <strong>{{ c.name }}</strong>
-              <span class="tag">{{ c.genre[lang] }}</span>
-              <span class="role">{{ c.role[lang] }}</span>
-            </span>
-            <ArrowUpRight />
+            <form @submit.prevent="joinGuest">
+              <div>
+                <h2>{{ choice?.name || words.asGuest[lang] }}</h2>
+                <button
+                  type="button"
+                  :disabled="joining"
+                  :aria-label="words.close[lang]"
+                  @click="
+                    prompt?.close();
+                    choice = undefined;
+                  "
+                >
+                  <X />
+                </button>
+              </div>
+              <img
+                v-if="choice"
+                :src="choice.picture || '/icon.png'"
+                alt=""
+                referrerpolicy="no-referrer"
+              >
+              <p v-if="choice">{{ choice.description }}</p>
+              <div>
+                <p>
+                  {{ words.guestNotice[lang] }}
+                  <a
+                    href="https://lunivo.q7apps.online/privacy/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    >{{ words.privacy[lang] }}</a
+                  >
+                </p>
+                <p v-if="guestError" role="alert">{{ guestError }}</p>
+              </div>
+              <button type="submit" :disabled="joining">
+                {{ joining ? "…" : words.asGuest[lang] }}
+              </button>
+              <button
+                class="switch-mode"
+                type="button"
+                :disabled="joining"
+                @click="login"
+              >
+                {{ words.signIn[lang] }}
+              </button>
+              <button
+                type="button"
+                class="demo-link"
+                :disabled="joining"
+                @click="
+                  prompt?.close();
+                  choice = undefined;
+                  chooseDemo(true);
+                "
+              >
+                {{ t("demo") }}
+              </button>
+            </form>
+          </dialog>
+          <Feed
+            v-model:filter="filter"
+            :lang="lang"
+            preview
+            :busy="joining"
+            @open="preview"
+            @detail="preview"
+            @top="pane && (pane.scrollTop = 0)"
+          />
+        </template>
+        <template v-else>
+          <button v-if="guests" class="retry" @click="chooseDemo(false)">
+            <ArrowLeft />{{ t("discover") }}
           </button>
-        </div>
+          <p :class="{ mobile: !guests }" class="note">
+            {{ t("demo") }} · {{ t("info") }}
+          </p>
+          <div v-if="recent.length" class="mobile quick">
+            <button v-for="c in recent" :key="c.id" @click="go(c.id)">
+              <img :src="'/' + c.id + '.jpg'" alt="" >{{ c.name }}
+            </button>
+          </div>
+          <Spotlight v-if="!filter.trim()" :lang="lang" @open="go" />
+          <div class="filters">
+            <button :aria-pressed="!popular" @click="popular = false">
+              <Flame />{{ t("trend") }}</button
+            ><button :aria-pressed="popular" @click="popular = true">
+              <ChartNoAxesColumn />{{ t("popular") }}
+            </button>
+          </div>
+          <div v-if="!results.length" class="none">
+            {{ t("none")
+            }}<button @click="filter = ''">{{ t("reset") }}</button>
+          </div>
+          <div class="grid">
+            <button
+              v-for="c in results"
+              :key="c.id"
+              class="poster"
+              :data-id="c.id"
+              @click="go(c.id)"
+            >
+              <img :src="'/' + c.id + '.jpg'" alt="" >
+              <span class="bio">
+                <strong>{{ c.name }}</strong>
+                <span class="tag">{{ c.genre[lang] }}</span>
+                <span class="role">{{ c.role[lang] }}</span>
+              </span>
+              <ArrowUpRight />
+            </button>
+          </div>
+        </template>
       </section>
     </main>
   </div>

@@ -4,6 +4,8 @@ import {
   json,
   character,
   directory,
+  creator,
+  shelves,
   person,
   direct,
   historyPage,
@@ -138,6 +140,57 @@ export default defineEventHandler(async (event) => {
       fail(403);
     const reserve = () =>
       user.userPrivateInfo.isGuest ? quota()(token!, true) : undefined;
+    if (data.action === "sections") {
+      const result = shelves.parse(
+        await json("/characters/discover-sections?limit=12", token),
+      );
+      return result.sections.map((s) => ({
+        key: s.key,
+        items: s.characters.filter((c) => c.visibility === 0).map(person),
+      }));
+    }
+    if (data.action === "character") {
+      const c = character.parse(await json("/characters/" + data.id, token));
+      if (c.id !== data.id || c.visibility !== 0) fail(404);
+      return person(c);
+    }
+    if (data.action === "user")
+      return await creator(data.id, token!, data.cursor);
+    if (data.action === "report") {
+      const { id, kind, reason, text } = data;
+      if (kind === "message") {
+        const rows = historyPage.parse(
+          await json(
+            "/chats/" +
+              data.chat +
+              "/messages?size=50" +
+              (data.cursor ? "&cursor=" + data.cursor : ""),
+            token,
+          ),
+        );
+        if (
+          !rows.messages.some(
+            (m) => m.id === id && m.chatId === data.chat && !m.isFromUser,
+          )
+        )
+          fail(403);
+      }
+      if (kind === "character") {
+        const c = character.parse(await json("/characters/" + id, token));
+        if (c.id !== id || c.visibility !== 0) fail(404);
+      }
+      if (kind === "user") {
+        if (id === user.userLoginInfo.id) fail(403);
+        await json("/users/" + id, token);
+      }
+      const base = {
+        message: "/chats/messages/",
+        character: "/characters/",
+        user: "/users/",
+      }[kind];
+      await json(base + id + "/report", token, { reason, text });
+      return { ok: true };
+    }
     if (data.action === "directory") {
       const query = new URLSearchParams({
         size: "24",
@@ -146,7 +199,8 @@ export default defineEventHandler(async (event) => {
       });
       const path = data.query
         ? "search"
-        : "category/" + (data.popular ? "most_popular" : "trending");
+        : "category/" +
+          (data.category || (data.popular ? "most_popular" : "trending"));
       if (data.query) query.set("searchQuery", data.query);
       const result = directory.parse(
         await json("/characters/" + path + "?" + query, token),
@@ -189,7 +243,12 @@ export default defineEventHandler(async (event) => {
         ),
       );
       if (rows.messages.some((m) => m.chatId !== data.chat)) fail(502);
-      return { ...rows, messages: rows.messages.reverse() };
+      return {
+        ...rows,
+        messages: rows.messages
+          .reverse()
+          .map((m) => ({ ...m, cursor: data.cursor })),
+      };
     }
     const chat = direct.parse(await json(path, token));
     if (chat.id !== data.chat) fail(403);
@@ -228,14 +287,6 @@ export default defineEventHandler(async (event) => {
     )
       fail(409);
     const endpoint = path + "/messages/" + data.message;
-    if (data.action === "retry") {
-      if (!last.isCompleted && !last.isFailedCompleting) fail(409);
-      if (user.limits?.limitUntil) fail(429);
-      const allowance = await reserve();
-      const result = sent.parse(await json(endpoint + "/retry", token, {}));
-      if (!result.isSuccess) fail(429);
-      return { message: data.message, quota: allowance };
-    }
     const ctl = new AbortController();
     event.node.res.once("close", () => ctl.abort());
     const response = await call(

@@ -1,27 +1,43 @@
 <script setup lang="ts">
 import {
   ArrowLeft,
-  ArrowUpRight,
+  Flag,
+  MessageCircle,
   Compass,
   MessagesSquare,
   Search,
-  Flame,
-  ChartNoAxesColumn,
   LogOut,
-  RefreshCw,
   Globe2,
 } from "@lucide/vue";
+import { categories } from "../shared/live";
+import { community as ui } from "./community";
+import People from "./CharacterList.vue";
+import ReportDialog from "./ReportDialog.vue";
+import Feed from "./DiscoverFeed.vue";
 import Brand from "./LunivoBrand.vue";
 import Chat from "./LiveConversation.vue";
 import { labels } from "./labels";
 import { LiveError, request, words } from "./liveClient";
 import type { Lang } from "../shared/stories";
-import type { Conversation, Person, Profile, Directory } from "../shared/live";
-const props = defineProps<{ profile: Profile }>();
+import type {
+  Conversation,
+  Person,
+  Profile,
+  Report,
+  Creator,
+  SavedHistory, Category
+} from "../shared/live";
+const props = defineProps<{ profile: Profile; start?: Person }>();
 const emit = defineEmits<{ exit: [expired: boolean]; refresh: [] }>();
 const lang = defineModel<Lang>("lang", { required: true });
 const t = (k: keyof typeof labels) => labels[k][lang.value];
 const w = (k: keyof typeof words) => words[k][lang.value];
+function category(person: Person) {
+  const code = person.code;
+  return code && categories.some((c) => c === code)
+    ? ui[code as Category][lang.value]
+    : person.category;
+}
 const quota = ref(props.profile.quota);
 watch(
   () => props.profile.quota,
@@ -50,20 +66,25 @@ const allowance = computed(() => {
     w("left") + " " + quota.value.remaining + " · " + w("resetAt") + " " + time
   );
 });
-const people = ref<Person[]>([]),
-  recent = ref<Conversation[]>([]),
+const recent = ref<Conversation[]>([]),
   current = ref<Conversation>();
+const histories = new Map<string, SavedHistory>();
 const drafts = reactive<Record<string, string>>({});
-const busy = ref(false),
-  opening = ref(false),
+const pane = ref<HTMLElement>(),
   filter = ref(""),
-  popular = ref(false),
   error = ref(""),
-  next = ref<string | null>();
-const pane = ref<HTMLElement>();
-let ctl: AbortController | undefined;
-let position = 0,
-  disposed = false;
+  opening = ref(false),
+  loading = ref(false);
+const character = ref<Person>(),
+  creator = ref<Creator>(),
+  report = ref<Report>();
+const route = ref("");
+const atHome = computed(() => !route.value);
+const isPage = computed(() => /^#(user|character)\//.test(route.value));
+const pages = new Map<string, Person | Creator>();
+let disposed = false,
+  position = 0,
+  controller: AbortController | undefined;
 function failed(e: unknown) {
   if (disposed) return;
   if (e instanceof LiveError && e.status === 401) emit("exit", true);
@@ -72,62 +93,87 @@ function failed(e: unknown) {
       e instanceof LiveError && e.status === 429 ? "limit" : "failed",
     );
 }
-async function load(more = false) {
-  ctl?.abort();
-  const controller = new AbortController();
-  ctl = controller;
-  busy.value = true;
-  if (!more) {
-    people.value = [];
-    next.value = null;
-  }
-  error.value = "";
-  try {
-    const result = await request<Directory>(
-      "directory",
-      {
-        query: filter.value.trim(),
-        popular: popular.value,
-        cursor: more ? next.value : undefined,
-      },
-      controller.signal,
-    );
-    if (!controller.signal.aborted) {
-      people.value = more ? [...people.value, ...result.items] : result.items;
-      next.value = result.nextCursor;
-    }
-  } catch (e) {
-    if (!controller.signal.aborted) failed(e);
-  } finally {
-    if (controller === ctl) busy.value = false;
-  }
+function top() {
+  if (pane.value) pane.value.scrollTop = 0;
 }
-watch([filter, popular], (_, __, clean) => {
-  ctl?.abort();
-  busy.value = true;
-  people.value = [];
-  next.value = null;
-  const timer = setTimeout(() => void load(), 250);
-  clean(() => clearTimeout(timer));
-});
-function show(chat?: Conversation, push = true) {
-  if (!current.value) position = pane.value?.scrollTop || 0;
-  current.value = chat;
-  error.value = "";
-  if (push)
-    history.pushState(null, "", chat ? "#chat/" + chat.id : location.pathname);
-  nextTick(() => {
-    if (pane.value) pane.value.scrollTop = chat ? 0 : position;
-  });
+function navigate(path = "") {
+  if (path === route.value) {
+    top();
+    return;
+  }
+  history.pushState({ lunivo: true }, "", path || location.pathname);
+  void restore();
 }
 function back() {
-  show(
-    recent.value.find((c) => "#chat/" + c.id === location.hash),
-    false,
-  );
+  if (history.state?.lunivo) history.back();
+  else {
+    history.replaceState(null, "", location.pathname);
+    void restore();
+  }
+}
+function details(c: Person) {
+  navigate("#character/" + c.id);
+}
+async function restore() {
+  const hash = location.hash;
+  if (atHome.value) position = pane.value?.scrollTop || 0;
+  controller?.abort();
+  report.value = undefined;
+  error.value = "";
+  loading.value = false;
+  current.value = recent.value.find((c) => hash === "#chat/" + c.id);
+  creator.value = undefined;
+  character.value = undefined;
+  route.value =
+    current.value || /^#(user|character)\/[a-zA-Z0-9_-]{1,96}$/.test(hash)
+      ? hash
+      : "";
+  if (isPage.value) void page();
+  await nextTick();
+  if (pane.value) pane.value.scrollTop = atHome.value ? position : 0;
+}
+async function page(more = false) {
+  const path = route.value;
+  const [kind, id] = path.slice(1).split("/");
+  const ctl = new AbortController();
+  controller = ctl;
+  loading.value = true;
+  error.value = "";
+  try {
+    const saved = pages.get(path);
+    if (kind === "character") {
+      const person =
+        (saved as Person | undefined) ??
+        (await request<Person>("character", { id }, ctl.signal));
+      if (ctl.signal.aborted) return;
+      character.value = person;
+      pages.set(path, person);
+    } else {
+      const result =
+        !more && saved
+          ? (saved as Creator)
+          : await request<Creator>(
+              "user",
+              { id, cursor: more ? creator.value?.nextCursor : undefined },
+              ctl.signal,
+            );
+      if (ctl.signal.aborted) return;
+      if (more && creator.value)
+        result.characters = [...creator.value.characters, ...result.characters];
+      creator.value = result;
+      pages.set(path, result);
+    }
+  } catch (e) {
+    if (!ctl.signal.aborted) failed(e);
+  } finally {
+    if (!ctl.signal.aborted) loading.value = false;
+  }
 }
 function promote(chat: Conversation) {
   recent.value = [chat, ...recent.value.filter((c) => c.id !== chat.id)];
+}
+function show(chat: Conversation) {
+  navigate("#chat/" + chat.id);
 }
 async function open(person: Person) {
   if (opening.value) return;
@@ -136,14 +182,16 @@ async function open(person: Person) {
     show(found);
     return;
   }
+  const from = route.value;
   opening.value = true;
+  error.value = "";
   try {
     const result = await request<Conversation>("open", {
       character: person.id,
     });
     if (disposed) return;
     promote(result);
-    show(result);
+    if (route.value === from) show(result);
   } catch (e) {
     failed(e);
   } finally {
@@ -159,38 +207,40 @@ async function logout() {
     failed(e);
   }
 }
-async function sync() {
+async function init() {
   if (!props.profile.canChat) return;
+  const hash = location.hash;
+  if (!hash.startsWith("#chat/")) void restore();
   try {
     const chats = await request<Conversation[]>("recents");
-    if (!disposed) {
-      const selected = current.value;
-      recent.value = chats;
-      if (selected) promote(selected);
-      else if (location.hash.startsWith("#chat/")) back();
-    }
+    if (disposed) return;
+    const active = recent.value;
+    recent.value = [
+      ...active,
+      ...chats.filter((c) => !active.some((a) => a.id === c.id)),
+    ];
+    if (hash === location.hash && hash.startsWith("#chat/")) void restore();
   } catch (e) {
     failed(e);
   }
+  if (!disposed && props.start && atHome.value) void open(props.start);
 }
 onMounted(() => {
-  window.addEventListener("popstate", back);
-  if (props.profile.canChat) {
-    void load();
-    void sync();
-  }
+  window.addEventListener("popstate", restore);
+  void init();
 });
-onUnmounted(() => {
+onBeforeUnmount(() => {
   disposed = true;
-  ctl?.abort();
-  window.removeEventListener("popstate", back);
+  controller?.abort();
+  histories.clear();
+  window.removeEventListener("popstate", restore);
 });
 </script>
 <template>
   <div class="shell live" :class="{ talking: !!current }">
     <aside>
-      <button class="logo" @click="show()"><Brand /></button>
-      <button class="nav" :class="{ selected: !current }" @click="show()">
+      <button class="logo" @click="navigate()"><Brand /></button>
+      <button class="nav" :class="{ selected: atHome }" @click="navigate()">
         <Compass />{{ t("discover") }}
       </button>
       <h2><MessagesSquare />{{ t("chats") }}</h2>
@@ -209,7 +259,7 @@ onUnmounted(() => {
           >
           <span
             >{{ c.person.name
-            }}<small>{{ drafts[c.id] || c.person.category }}</small></span
+            }}<small>{{ drafts[c.id] || category(c.person) }}</small></span
           >
         </button>
       </div>
@@ -232,22 +282,30 @@ onUnmounted(() => {
           : {}
       "
     >
-      <header>
-        <button v-if="current" :aria-label="t('discover')" @click="show()">
+      <header :class="{ pagebar: isPage }">
+        <button v-if="!atHome" :aria-label="ui.back[lang]" @click="back">
           <ArrowLeft />
         </button>
-        <img
+        <button
           v-if="current"
-          :src="current.person.picture || '/icon.png'"
-          alt=""
-          referrerpolicy="no-referrer"
+          class="chat-link"
+          @click="details(current.person)"
         >
+          <img
+            :src="current.person.picture || '/icon.png'"
+            alt=""
+            referrerpolicy="no-referrer"
+          >
+          <span
+            >{{ current.person.name
+            }}<small>{{ category(current.person) }}</small></span
+          >
+        </button>
+        <strong v-else-if="isPage">{{
+          route.startsWith("#user/") ? ui.user[lang] : ui.character[lang]
+        }}</strong>
         <Brand v-else class="mobile" />
-        <h1>
-          {{ current?.person.name || t("discover")
-          }}<small v-if="current">{{ current.person.category }}</small>
-        </h1>
-        <label v-if="!current && profile.canChat" class="search"
+        <label v-if="atHome && profile.canChat" class="search"
           ><Search /><input
             v-model="filter"
             type="search"
@@ -257,103 +315,154 @@ onUnmounted(() => {
         ></label>
         <label class="locale"
           ><Globe2 /><select v-model="lang" :aria-label="t('lang')">
-            <option value="en">EN</option>
-            <option value="ru">RU</option>
-            <option value="de">DE</option>
+            <option
+              v-for="l in ['en', 'de', 'ru', 'uk', 'es']"
+              :key="l"
+              :value="l"
+            >
+              {{ l.toUpperCase() }}
+            </option>
           </select></label
         >
-        <button class="mobile" :aria-label="w('logout')" @click="logout">
+        <button
+          v-if="atHome"
+          class="mobile"
+          :aria-label="w('logout')"
+          @click="logout"
+        >
           <LogOut />
         </button>
       </header>
       <p v-if="error" role="alert">
         {{ error }}
-        <button
-          v-if="!current"
-          @click="
-            load();
-            sync();
-          "
-        >
-          {{ t("retry") }}
-        </button>
+        <button v-if="isPage" @click="page()">{{ t("retry") }}</button>
       </p>
       <section v-if="!profile.canChat">{{ w("subscribed") }}</section>
-      <Chat
-        v-else-if="current"
-        :key="current.id"
-        :conversation="current"
-        :allowance="allowance"
-        :lang="lang"
-        :draft="drafts[current.id] || ''"
-        @quota="quota = $event"
-        @draft="drafts[current.id] = $event"
-        @refresh="emit('refresh')"
-        @expired="emit('exit', true)"
-        @sent="promote(current)"
-      />
-      <section v-else>
-        <p class="note">{{ allowance || w("ai") }}</p>
-        <div v-if="recent.length" class="mobile quick">
-          <button v-for="c in recent" :key="c.id" @click="show(c)">
+      <template v-else>
+        <Chat
+          v-if="current"
+          :key="current.id"
+          :conversation="current"
+          :histories="histories"
+          :allowance="allowance"
+          :limited="quota?.remaining === 0"
+          :lang="lang"
+          :draft="drafts[current.id] || ''"
+          @quota="quota = $event"
+          @report="report = $event"
+          @detail="details(current.person)"
+          @draft="drafts[current.id] = $event"
+          @refresh="emit('refresh')"
+          @expired="emit('exit', true)"
+          @sent="promote(current)"
+        />
+        <section v-if="isPage" class="profile-page">
+          <div v-if="character" class="profile-body">
             <img
-              :src="c.person.picture || '/icon.png'"
+              :src="character.full || character.picture || '/icon.png'"
               alt=""
               referrerpolicy="no-referrer"
-            >{{ c.person.name }}
-          </button>
-        </div>
-        <div class="filters">
-          <template v-if="!filter.trim()">
-            <button :aria-pressed="!popular" @click="popular = false">
-              <Flame />{{ t("trend") }}
-            </button>
-            <button :aria-pressed="popular" @click="popular = true">
-              <ChartNoAxesColumn />{{ t("popular") }}
+            >
+            <div>
+              <h1>{{ character.name }}</h1>
+              <button
+                v-if="character.author"
+                class="author"
+                @click="navigate('#user/' + character.author.id)"
+              >
+                @{{ character.author.username }}
+              </button>
+              <p>{{ character.description }}</p>
+              <small
+                >{{ ui.messages[lang] }} ·
+                {{ (character.messages || 0).toLocaleString(lang) }}</small
+              >
+              <div class="commands">
+                <button
+                  class="primary"
+                  :disabled="opening"
+                  @click="open(character)"
+                >
+                  <MessageCircle />{{ t("chat") }}
+                </button>
+                <button
+                  @click="report = { kind: 'character', id: character.id }"
+                >
+                  <Flag />{{ ui.report[lang] }}
+                </button>
+              </div>
+            </div>
+          </div>
+          <template v-if="creator">
+            <div class="profile-body byline">
+              <img
+                :src="creator.picture || '/icon.png'"
+                alt=""
+                referrerpolicy="no-referrer"
+              >
+              <div>
+                <h1>{{ creator.name }}</h1>
+                <small
+                  >@{{ creator.username }} · {{ ui.followers[lang] }}
+                  {{ creator.followers }}</small
+                >
+                <p v-if="creator.bio">{{ creator.bio }}</p>
+                <div
+                  v-if="profile.username !== creator.username"
+                  class="commands"
+                >
+                  <button @click="report = { kind: 'user', id: creator.id }">
+                    <Flag />{{ ui.report[lang] }}
+                  </button>
+                </div>
+              </div>
+            </div>
+            <h2>{{ ui.characters[lang] }}</h2>
+            <People
+              :people="creator.characters"
+              :lang="lang"
+              :busy="opening"
+              @open="open"
+              @detail="details"
+            />
+            <button
+              v-if="creator.nextCursor && !loading"
+              class="more retry"
+              @click="page(true)"
+            >
+              {{ w("more") }}
             </button>
           </template>
-          <button
-            class="reload-live"
-            :aria-label="w('sync')"
-            @click="
-              load();
-              sync();
-            "
-          >
-            <RefreshCw />
-          </button>
-        </div>
-        <div class="grid">
-          <button
-            v-for="(c, i) in people"
-            :key="c.id"
-            class="poster"
-            :disabled="opening"
-            :data-id="['nyla', 'dante', 'jin', 'zoe', 'max', 'selene'][i % 6]"
-            @click="open(c)"
-          >
-            <img
-              :src="c.picture || '/icon.png'"
-              referrerpolicy="no-referrer"
-              loading="lazy"
-              alt=""
-            >
-            <span class="bio"
-              ><strong>{{ c.name }}</strong
-              ><span class="tag">{{ c.category }}</span
-              ><span class="role">{{ c.description }}</span></span
-            ><ArrowUpRight />
-          </button>
-        </div>
-        <div v-if="!busy && !error && !people.length" class="none">
-          {{ t("none")
-          }}<button v-if="filter" @click="filter = ''">{{ t("reset") }}</button>
-        </div>
-        <p v-if="busy || opening" role="status">…</p>
-        <button v-else-if="next" class="retry" @click="load(true)">
-          {{ w("more") }}
-        </button>
-      </section>
+          <p v-if="loading" class="waiting" role="status">…</p>
+        </section>
+        <section v-show="atHome">
+          <div v-if="recent.length" class="mobile quick">
+            <button v-for="c in recent" :key="c.id" @click="show(c)">
+              <img
+                :src="c.person.picture || '/icon.png'"
+                alt=""
+                referrerpolicy="no-referrer"
+              >{{ c.person.name }}
+            </button>
+          </div>
+          <Feed
+            v-model:filter="filter"
+            :lang="lang"
+            :busy="opening"
+            @top="top"
+            @open="open"
+            @detail="details"
+            @expired="emit('exit', true)"
+          />
+        </section>
+        <ReportDialog
+          v-if="report"
+          :target="report"
+          :lang="lang"
+          @close="report = undefined"
+          @expired="emit('exit', true)"
+        />
+      </template>
     </main>
   </div>
 </template>

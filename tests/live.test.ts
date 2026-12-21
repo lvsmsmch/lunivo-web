@@ -139,3 +139,24 @@ test("guest reservations fail closed and never forward the visitor address", asy
     reserve: true,
   });
 });
+test("report validation follows the target and doesn't accept an arbitrary path", () => {
+  const base = {
+    action: "report",
+    kind: "message",
+    id: "msg",
+    chat: "chat",
+    reason: "poor_quality",
+    text: "",
+  };
+  expect(input.safeParse(base).success).toBe(true);
+  for (const change of [
+    { kind: "character" },
+    { chat: undefined },
+    { reason: "other" },
+    { reason: "unknown" },
+    { text: "z".repeat(1001) },
+    { id: "../me" },
+  ]) {
+    expect(input.safeParse({ ...base, ...change }).success).toBe(false);
+  }
+});

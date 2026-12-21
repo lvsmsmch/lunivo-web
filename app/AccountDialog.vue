@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { X } from "@lucide/vue";
+import { community as ui } from "./community";
+import { ArrowLeft, X } from "@lucide/vue";
 import type { Lang } from "../shared/stories";
 import type { Profile } from "../shared/live";
 import { words, request, LiveError } from "./liveClient";
@@ -25,6 +26,17 @@ const label = computed(() =>
     )[mode.value],
   ),
 );
+function back() {
+  mode.value =
+    mode.value === "signup"
+      ? "verify"
+      : mode.value === "verify"
+        ? "start"
+        : "login";
+  password.value = "";
+  code.value = "";
+  error.value = "";
+}
 function reset() {
   mode.value = "login";
   password.value = "";
@@ -81,7 +93,16 @@ async function submit() {
   >
     <form @submit.prevent="submit">
       <div>
-        <h2>{{ t("account") }}</h2>
+        <button
+          v-if="mode !== 'login'"
+          type="button"
+          :aria-label="ui.back[lang]"
+          :disabled="busy"
+          @click="back"
+        >
+          <ArrowLeft />
+        </button>
+        <h2>{{ mode === "login" ? t("signIn") : t("register") }}</h2>
         <button
           type="button"
           :disabled="busy"
@@ -91,7 +112,7 @@ async function submit() {
           <X />
         </button>
       </div>
-      <p>{{ t("notice") }}</p>
+      <p v-if="mode === 'login'">{{ t("notice") }}</p>
       <label
         >Email<input
           v-model="email"
@@ -126,6 +147,7 @@ async function submit() {
       <p v-if="error" role="alert">{{ error }}</p>
       <button type="submit" :disabled="busy">{{ busy ? "…" : label }}</button>
       <button
+        v-if="mode !== 'start'"
         type="button"
         class="switch-mode"
         :disabled="busy"

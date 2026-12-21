@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { lines, type Person, type Conversation } from "../shared/live";
+import {
+  categories,
+  reasons,
+  lines,
+  type Person,
+  type Conversation,
+} from "../shared/live";
 export const root = "https://api.lunivo.q7apps.online";
 export const key = z.string().regex(/^[A-Za-z0-9_-]{1,96}$/);
 const email = z.email().max(254),
@@ -15,11 +21,35 @@ export const input = z.discriminatedUnion("action", [
     code,
     password: password.min(8),
   }),
+  z.object({ action: z.literal("sections") }),
+  z.object({ action: z.literal("character"), id: key }),
+  z.object({
+    action: z.literal("user"),
+    id: key,
+    cursor: z.string().max(512).optional(),
+  }),
+  z
+    .object({
+      action: z.literal("report"),
+      kind: z.enum(["message", "character", "user"]),
+      id: key,
+      chat: key.optional(),
+      cursor: key.optional(),
+      reason: z.string().max(40),
+      text: z.string().trim().max(1000),
+    })
+    .refine(
+      (v) =>
+        reasons[v.kind].some((r) => v.reason === r) &&
+        (v.reason !== "other" || !!v.text) &&
+        (v.kind !== "message" || !!v.chat),
+    ),
   z.object({ action: z.literal("guest") }),
   z.object({ action: z.literal("logout") }),
   z.object({
     action: z.literal("directory"),
-    popular: z.boolean(),
+    popular: z.boolean().optional(),
+    category: z.enum([...categories, "trending", "most_popular"]).optional(),
     query: z.string().trim().max(50),
     cursor: z
       .string()
@@ -34,7 +64,7 @@ export const input = z.discriminatedUnion("action", [
     chat: key,
     text: z.string().trim().min(1).max(1000),
   }),
-  z.object({ action: z.literal("retry"), chat: key, message: key }),
+
   z.object({ action: z.literal("stream"), chat: key, message: key }),
 ]);
 export const session = z.object({
@@ -68,6 +98,10 @@ export const character = z.object({
   picUrl: z.string().nullish(),
   picUrlThumbnail: z.string().nullish(),
   cover: z.string().nullish(),
+  totalMessages: z.number().optional(),
+  totalChats: z.number().optional(),
+  author: z.object({ id: key, username: z.string() }).optional(),
+  initialMessage: z.string().nullish(),
 });
 function picture(path?: string | null) {
   if (!path) return "";
@@ -88,12 +122,67 @@ export function person(c: z.infer<typeof character>): Person {
   return {
     id: c.id,
     name: c.name,
+    code: c.category,
+    messages: c.totalMessages,
+    chats: c.totalChats,
+    author: c.author,
+    intro: c.initialMessage || undefined,
+    full: picture(c.picUrl) || undefined,
     category: c.category.replaceAll("_", " "),
     description: c.description,
     picture: picture(c.picUrlThumbnail) || picture(c.picUrl),
     scene: /^\d{1,3}$/.test(cover)
       ? root + "/chat-covers/" + cover + ".webp"
       : picture(cover) || "/scenes/nyla.webp",
+  };
+}
+export const shelves = z.object({
+  sections: z.array(
+    z.object({ key: z.string(), characters: z.array(character) }),
+  ),
+});
+export async function creator(id: string, token: string, cursor?: string) {
+  const params = new URLSearchParams({ visibility: "0", size: "24" });
+  if (cursor) params.set("cursor", cursor);
+  const base = "/users/" + id;
+  const [info, details, people] = await Promise.all([
+    json(base, token),
+    json(base + "/details", token),
+    json(base + "/characters?" + params, token),
+  ]);
+  const user = z
+    .object({
+      id: key,
+      username: z.string(),
+      name: z.string().nullish(),
+      profilePicUrlThumbnail: z.string().nullish(),
+    })
+    .parse(info);
+  const more = z
+    .object({
+      id: key,
+      bio: z.string().nullish(),
+      followersCount: z.number().optional(),
+    })
+    .parse(details);
+  if (user.id !== id || more.id !== id) throw new UpstreamError(404);
+  const list = z
+    .object({
+      characters: z.array(character),
+      nextCursor: z.string().nullish(),
+    })
+    .parse(people);
+  return {
+    id,
+    username: user.username,
+    name: user.name || user.username,
+    picture: picture(user.profilePicUrlThumbnail),
+    bio: more.bio || "",
+    followers: more.followersCount || 0,
+    characters: list.characters
+      .filter((c) => c.visibility === 0 && c.author?.id === id)
+      .map(person),
+    nextCursor: list.nextCursor,
   };
 }
 export const directory = z.object({

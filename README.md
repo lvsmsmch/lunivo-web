@@ -1,6 +1,6 @@
 # Lunivo Web
 
-[Lunivo Web](https://web.lunivo.q7apps.online/) offers live conversations alongside a standalone demo. In the demo, explore six interactive stories in English, German and Russian. Open **Nyla**, choose a direction, stop the reply, retry it and switch to **Dante**. Your conversations and drafts are separate.
+[Lunivo Web](https://web.lunivo.q7apps.online/) offers live conversations alongside a standalone demo. In the demo, explore six interactive stories in English, German, Russian, Spanish and Ukrainian. Open **Nyla**, choose a direction, stop the reply, retry it and switch to **Dante**. Your conversations and drafts are separate.
 
 ![Lunivo desktop catalogue](docs/discover.png)
 
@@ -47,9 +47,13 @@ The local default is the scripted experience. Set `NUXT_LUNIVO_ORIGIN` to the ex
 
 - `accounts` enables email and password login, signup with an email code, discovery, search, one-to-one history and streaming replies using the app allowance.
 - `subscribers` requires the existing subscription flag from the app.
-- `guests` adds an explicit guest button. It requires Vercel ingress and a matching private `WEB_GUEST_KEY` on Ktor and the web server. The backend reserves each generation attempt, including a new reply, against UTC daily limits of 10 per guest, 30 per network and 100 across web guests. Refresh and stream reconnection are free. The network key uses a daily HMAC of the Vercel address (IPv4 or an IPv6 /64). Shared connections can share a limit. Clearing cookies loses the guest session.
+- `guests` adds an explicit guest button. It requires Vercel ingress and a matching private `WEB_GUEST_KEY` on Ktor and the web server. The backend reserves each generation attempt, against UTC daily limits of 10 per guest, 30 per network and 100 across web guests. Refresh and stream reconnection are free. The network key uses a daily HMAC of the Vercel address (IPv4 or an IPv6 /64). Shared connections can share a limit. Clearing cookies loses the guest session.
 
 Session tokens are held in Secure, HttpOnly, SameSite=Strict host-only cookies. Guest access lasts 30 days or until logout. The server requires a matching origin, JSON and a custom header for mutations. Conversations are stored by Lunivo, and live drafts stay in memory. The web client displays incremental text snapshots. Pausing the display does not cancel server generation. Group conversations, images, billing and external identity providers remain in the mobile app.
+
+In guest mode the public landing page shows the anonymous Ktor showcase. Its search filters that preview only. Signing in or explicitly continuing as a guest unlocks the full directory, recent conversations, character and creator profiles, and reporting for public characters, creators and received messages. The category artwork is from Lunivo for Android.
+
+Directory pages are reused for five minutes. Completed conversation history is reused for two minutes in the current tab. Both caches are held in memory and discarded on sign-out. Opening a chat or a profile does not submit a message.
 
 ## Demo limits and privacy
 
@@ -60,7 +64,7 @@ Session tokens are held in Secure, HttpOnly, SameSite=Strict host-only cookies. 
 
 ## Assets
 
-Dante, Jin, Max, Nyla, Selene and Zoe use Lunivo's existing store portrait set. The launcher icon, colorful wordmark and Poster styling follow the Android app. The six backgrounds come from Lunivo’s chat cover collection. These images are project assets and are not licensed for third-party redistribution. The local stories are fictional. Sofia Sans and Sofia Sans Extra Condensed are served locally via Fontsource (OFL 1.1). Lucide supplies icons.
+Dante, Jin, Max, Nyla, Selene and Zoe use Lunivo's existing store portrait set. The launcher icon, colorful wordmark and Poster styling follow the Android app. The six backgrounds come from Lunivo’s chat cover collection. These images are project assets and are not licensed for third-party redistribution. The local stories are fictional. Inter, Sofia Sans and Sofia Sans Extra Condensed are served locally via Fontsource (OFL 1.1). Lucide supplies icons.
 
 ## Mobile view
 

@@ -5,7 +5,7 @@ export default defineEventHandler(async (event) => {
   const story = cast.find((c) => c.id === body?.id);
   if (
     !story ||
-    !["en", "ru", "de"].includes(body.lang) ||
+    !["en", "ru", "de", "uk", "es"].includes(body.lang) ||
     typeof body.text !== "string" ||
     !body.text.trim() ||
     body.text.length > 1200 ||
@@ -14,11 +14,11 @@ export default defineEventHandler(async (event) => {
   )
     throw createError({ statusCode: 400, statusMessage: "Invalid message" });
   const controller = new AbortController();
-  const stream = script
-    .stream(
-      { story, text: body.text, lang: body.lang as Lang, turn: body.turn },
-      controller.signal,
-    )[Symbol.asyncIterator]();
+  const output = script.stream(
+    { story, text: body.text, lang: body.lang as Lang, turn: body.turn },
+    controller.signal,
+  );
+  const stream = output[Symbol.asyncIterator]();
   event.node.res.once("close", () => controller.abort());
   setResponseHeaders(event, {
     "Content-Type": "text/plain; charset=utf-8",

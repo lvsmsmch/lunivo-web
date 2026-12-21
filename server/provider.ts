@@ -4,8 +4,10 @@ export interface Provider {
   stream(prompt: Prompt, signal: AbortSignal): AsyncIterable<string>;
 }
 export function answer({ story, lang, text, turn }: Prompt) {
-  const exact = story.choices.findIndex(c=>c[lang].toLowerCase()===text.trim().toLowerCase())
-  if(exact>=0)return story.branches[exact]![lang]
+  const exact = story.choices.findIndex(
+    (c) => c[lang].toLowerCase() === text.trim().toLowerCase(),
+  );
+  if (exact >= 0) return story.branches[exact]![lang];
   const words = text
     .toLowerCase()
     .split(/[^\p{L}]+/u)
@@ -19,14 +21,30 @@ export function answer({ story, lang, text, turn }: Prompt) {
   );
   if (choice >= 0) return story.branches[choice]![lang];
   if (turn % 2) return story.end[lang];
-  const intro = /^(hi|hello|привет|hallo|hey)[.! ,]?$/i.test(text.trim())
-    ? line("Hey! Come closer.", "Hey! Komm näher.", "Привет! Подойди поближе.")
+  const intro = /^(hi|hello|привет|hallo|hey|привіт|hola)[.! ,]?$/i.test(
+    text.trim(),
+  )
+    ? line(
+        "Hey! Come closer.",
+        "Hey! Komm näher.",
+        "Привет! Подойди поближе.",
+        "Привіт! Підійди ближче.",
+        "¡Hola! Acércate.",
+      )
     : text.includes("?")
-      ? line("Let’s find out.", "Finden wir es heraus.", "Давай проверим.")
+      ? line(
+          "Let’s find out.",
+          "Finden wir es heraus.",
+          "Давай проверим.",
+          "Перевіримо.",
+          "Vamos a averiguarlo.",
+        )
       : line(
           "Wait, something changed.",
           "Warte, etwas ist anders.",
           "Подожди, что-то изменилось.",
+          "Зачекай, щось змінилося.",
+          "Espera, algo ha cambiado.",
         );
   return (
     intro[lang] +

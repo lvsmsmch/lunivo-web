@@ -5,9 +5,11 @@ export default defineNuxtConfig({
   runtimeConfig: { lunivoMode: "", lunivoOrigin: "" },
   modules: ["@nuxt/eslint"],
   css: [
+    "@fontsource-variable/inter",
     "@fontsource-variable/sofia-sans",
     "@fontsource-variable/sofia-sans-extra-condensed",
     "~/style.css",
+    "~/community.css",
   ],
   app: {
     head: {

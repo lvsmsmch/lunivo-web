@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowUp, Pause, RefreshCw } from "@lucide/vue";
+import { ArrowDown, ArrowUp, Pause, Flag } from "@lucide/vue";
+import { community as ui, starters } from "./community";
 import { words, request, post, LiveError } from "./liveClient";
 import { labels } from "./labels";
 import {
@@ -9,16 +10,22 @@ import {
   type HistoryPage,
   type EventText,
   type Quota,
+  type SavedHistory,
+  type Report,
 } from "../shared/live";
 import type { Lang } from "../shared/stories";
 const props = defineProps<{
   conversation: Conversation;
+  histories: Map<string, SavedHistory>;
+  limited: boolean;
   draft: string;
   allowance: string;
   lang: Lang;
 }>();
 const emit = defineEmits<{
   draft: [value: string];
+  detail: [];
+  report: [value: Report];
   expired: [];
   refresh: [];
   sent: [];
@@ -42,7 +49,24 @@ const pane = ref<HTMLElement>(),
 let watchingController: AbortController | undefined;
 let gone = false;
 const controller = new AbortController();
-onUnmounted(() => {
+let readAt = 0;
+onBeforeUnmount(() => {
+  if (
+    ready.value &&
+    !busy.value &&
+    !watching.value &&
+    !paused.value &&
+    !error.value
+  ) {
+    if (props.histories.size >= 20)
+      props.histories.delete(props.histories.keys().next().value!);
+    props.histories.set(id, {
+      messages: messages.value,
+      nextCursor: cursor.value,
+      at: readAt,
+      top: follow.value ? null : (pane.value?.scrollTop ?? null),
+    });
+  }
   gone = true;
   controller.abort();
   watchingController?.abort();
@@ -111,6 +135,7 @@ async function read(older = false) {
       ? [...result.messages, ...messages.value]
       : result.messages;
     cursor.value = result.nextCursor;
+    if (!older) readAt = Date.now();
     ready.value = true;
     await nextTick();
     if (older && pane.value)
@@ -132,10 +157,29 @@ async function read(older = false) {
     busy.value = false;
   }
 }
-onMounted(() => void read());
-async function send(retry = false) {
-  const text = props.draft.trim();
-  if (busy.value || watching.value || !ready.value || (!text && !retry)) return;
+onMounted(async () => {
+  const hit = props.histories.get(id);
+  props.histories.delete(id);
+  if (!hit || Date.now() - hit.at > 120000) {
+    void read();
+    return;
+  }
+  readAt = hit.at;
+  messages.value = hit.messages;
+  cursor.value = hit.nextCursor;
+  ready.value = true;
+  await nextTick();
+  if (hit.top === null) bottom();
+  else if (pane.value) {
+    pane.value.scrollTop = hit.top;
+    position();
+  }
+});
+async function send(prompt?: string) {
+  const text = prompt ?? props.draft.trim();
+  if (busy.value || watching.value || !ready.value || props.limited || !text)
+    return;
+  if (prompt) emit("draft", text);
   busy.value = true;
   error.value = "";
   paused.value = false;
@@ -144,25 +188,19 @@ async function send(retry = false) {
       message: string;
       mine?: string;
       quota?: Quota;
-    }>(
-      retry ? "retry" : "send",
-      retry ? { chat: id, message: last.value?.id } : { chat: id, text },
-      controller.signal,
-    );
+    }>("send", { chat: id, text }, controller.signal);
     if (gone) return;
     if (result.quota) emit("quota", result.quota);
-    if (retry) messages.value.pop();
-    else {
-      if (props.draft.trim() === text) emit("draft", "");
-      messages.value.push({
-        chatId: id,
-        id: result.mine!,
-        text,
-        isFromUser: true,
-        isCompleted: true,
-        isFailedCompleting: false,
-      });
-    }
+    if (props.draft.trim() === text) emit("draft", "");
+    messages.value.push({
+      chatId: id,
+      id: result.mine!,
+      text,
+      isFromUser: true,
+      isCompleted: true,
+      isFailedCompleting: false,
+    });
+    readAt = Date.now();
     messages.value.push({
       chatId: id,
       id: result.message,
@@ -203,16 +241,34 @@ function key(e: KeyboardEvent) {
           {{ w("older") }}
         </button>
         <div v-if="ready && !messages.length" class="bubble">
-          <strong>{{ person.name }}</strong>
-          <p>{{ person.description }}</p>
+          <button @click="emit('detail')">{{ person.name }}</button>
+          <p>{{ person.intro || person.description }}</p>
         </div>
         <template v-for="msg in messages" :key="msg.id">
           <div v-if="!msg.isFromUser" class="speaker">
-            <img
-              :src="person.picture || '/icon.png'"
-              alt=""
-              referrerpolicy="no-referrer"
-            >{{ person.name }}
+            <button @click="emit('detail')">
+              <img
+                :src="person.picture || '/icon.png'"
+                alt=""
+                referrerpolicy="no-referrer"
+              >{{ person.name }}
+            </button>
+            <button
+              v-if="msg.isCompleted || msg.isFailedCompleting"
+              class="flag"
+              :aria-label="ui.message[lang]"
+              :title="ui.message[lang]"
+              @click="
+                emit('report', {
+                  kind: 'message',
+                  id: msg.id,
+                  chat: id,
+                  cursor: msg.cursor,
+                })
+              "
+            >
+              <Flag />
+            </button>
           </div>
           <p
             class="bubble"
@@ -230,33 +286,47 @@ function key(e: KeyboardEvent) {
           w("paused")
         }}</small>
         <p v-if="error" role="alert">{{ error }}</p>
-        <div v-if="!busy && !watching" class="actions">
-          <button class="retry" :aria-label="w('sync')" @click="read()">
-            <RefreshCw />
-          </button>
-          <button
-            v-if="
-              last &&
-              !last.isFromUser &&
-              !last.isImage &&
-              (last.isFailedCompleting || last.isCompleted)
-            "
-            class="retry"
-            @click="send(true)"
-          >
-            {{ w("retry") }}
-          </button>
-          <button
-            v-else-if="last && !last.isFromUser && !last.isImage"
-            class="retry"
-            @click="watchReply(last)"
-          >
-            {{ w("resume") }}
-          </button>
-        </div>
+
+        <button v-if="!busy && !ready && error" class="retry" @click="read()">
+          {{ t("retry") }}
+        </button>
+        <button
+          v-if="
+            paused &&
+            last &&
+            !last.isFromUser &&
+            !last.isImage &&
+            !last.isCompleted &&
+            !last.isFailedCompleting &&
+            !watching
+          "
+          class="retry"
+          @click="watchReply(last)"
+        >
+          {{ w("resume") }}
+        </button>
       </div>
     </div>
     <div class="compose">
+      <div
+        v-if="
+          ready &&
+          !limited &&
+          !draft.trim() &&
+          !busy &&
+          !watching &&
+          (!messages.length || (messages.length === 1 && !last?.isFromUser))
+        "
+        class="suggestions"
+      >
+        <button
+          v-for="suggestion in starters"
+          :key="suggestion.en"
+          @click="send(suggestion[lang])"
+        >
+          {{ suggestion[lang] }}
+        </button>
+      </div>
       <button
         v-if="!follow"
         class="down"
@@ -288,7 +358,7 @@ function key(e: KeyboardEvent) {
           v-else
           type="submit"
           :aria-label="t('send')"
-          :disabled="!ready || busy || !draft.trim()"
+          :disabled="limited || !ready || busy || !draft.trim()"
         >
           <ArrowUp />
         </button>

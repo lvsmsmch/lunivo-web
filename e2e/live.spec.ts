@@ -43,6 +43,8 @@ test("guest chat keeps a single streamed reply, quota and open thread after relo
         return route.fulfill({ json: { profile: profile() } });
       case "recents":
         return route.fulfill({ json: messages.length ? [thread] : [] });
+      case "sections":
+        return route.fulfill({ json: [{ key: "original", items: [person] }] });
       case "directory":
         return route.fulfill({ json: { items: [person] } });
       case "open":
@@ -78,7 +80,8 @@ test("guest chat keeps a single streamed reply, quota and open thread after relo
     }
   });
   await page.goto("/");
-  await page.locator(".guest-entry button").click();
+  await page.locator(".guest-entry button").first().click();
+  await page.locator(".guest-dialog button[type=submit]").click();
   await page.locator(".live .poster").first().click();
   await page.locator(".live textarea").fill("A private message");
   await page.locator(".live .compose button[type=submit]").click();
@@ -103,4 +106,153 @@ test("guest chat keeps a single streamed reply, quota and open thread after relo
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
     "A private message",
   );
+});
+test("returning to tabs and profiles keeps the conversation private and reuses loaded data", async ({
+  page,
+}) => {
+  const person = {
+    id: "char",
+    name: "Nora",
+    code: "games",
+    category: "games",
+    messages: 54,
+    author: { id: "writer", username: "Writer" },
+    picture: "",
+    scene: "/scenes/nyla.webp",
+    description: "A test",
+  };
+  const profile = {
+    guest: true,
+    username: "Tester",
+    canChat: true,
+    subscriber: false,
+  };
+  const counts: Record<string, number> = {};
+  const reports: string[] = [];
+  await page.route("**/api/live", async (route) => {
+    const d = route.request().postDataJSON() || {};
+    const k = d.action || "site";
+    counts[k] = (counts[k] || 0) + 1;
+    const reply = (json: unknown) => route.fulfill({ json });
+    switch (k) {
+      case "site":
+        return reply({ enabled: true, guests: true, profile });
+      case "sections":
+        return reply([{ key: "original", items: [person] }]);
+      case "directory":
+        return reply({ items: [person] });
+      case "character":
+        return reply(person);
+      case "user":
+        return reply({
+          id: "writer",
+          username: "Writer",
+          name: "A writer",
+          followers: 4,
+          characters: [person],
+        });
+      case "recents":
+        return reply([]);
+      case "open":
+        return reply({ id: "thread", person });
+      case "history":
+        return reply({
+          messages: [
+            {
+              chatId: "thread",
+              id: "msg",
+              isCompleted: true,
+              isFromUser: false,
+              text: "Привет!",
+            },
+          ],
+        });
+      case "report":
+        reports.push([d.kind, d.id, d.reason].join("/"));
+        return reply({ ok: true });
+      default:
+        return route.fulfill({ status: 400 });
+    }
+  });
+  await page.goto("/");
+  await expect(page.locator(".daily")).toBeVisible();
+  for (const i of [1, 2, 1]) {
+    await page.locator(".tabs button").nth(i).click();
+    await expect(page.locator(".traffic")).toHaveText("54");
+  }
+  expect(counts.directory).toBe(2);
+  await page.locator(".poster").first().click();
+  await expect(page.locator(".suggestions button")).toHaveCount(3);
+  await expect(page.getByText("New reply")).toHaveCount(0);
+  await page.locator(".compose textarea").fill("An unsent note");
+  async function report() {
+    const modal = page.getByRole("dialog");
+    await modal.locator("select").selectOption("other");
+    await expect(modal.locator("button[type=submit]")).toBeDisabled();
+    await modal.locator("textarea").fill("Test details");
+    await modal.locator("button[type=submit]").click();
+    await expect(modal).toContainText("Report sent");
+    await page.keyboard.press("Escape");
+    await expect(modal).toHaveCount(0);
+  }
+  await page.locator(".flag").click();
+  await report();
+  await page.locator(".chat-link").click();
+  await page.locator(".commands button").last().click();
+  await report();
+  await page.locator(".author").click();
+  await expect(page.locator(".byline")).toContainText("A writer");
+  await page.locator(".commands button").click();
+  await report();
+  expect(reports).toEqual([
+    "message/msg/other",
+    "character/char/other",
+    "user/writer/other",
+  ]);
+  await page.goBack();
+  await expect(page.locator(".author")).toBeVisible();
+  await page.goBack();
+  await expect(page.locator(".compose textarea")).toHaveValue("An unsent note");
+  await expect(page.locator(".bubble.response")).toHaveText("Привет!");
+  expect(counts.history).toBe(1);
+  expect(counts.character).toBe(1);
+  await page.locator("header select").selectOption("uk");
+  await page.reload();
+  await expect(page.locator(".live header select")).toHaveValue("uk");
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
+    "An unsent note",
+  );
+});
+test("browse before joining, return to sign in and change language", async ({
+  page,
+}) => {
+  const actions: string[] = [];
+  await page.route("**/api/live", (r) => {
+    if (r.request().method() === "POST")
+      actions.push(r.request().postDataJSON().action);
+    return r.fulfill({ json: { enabled: true, guests: true } });
+  });
+  await page.route("**/api/showcase", (r) =>
+    r.fulfill({
+      json: [
+        {
+          key: "original",
+          items: [{ id: "char", name: "Nora", description: "A test" }],
+        },
+      ],
+    }),
+  );
+  await page.goto("/");
+  await page.locator(".daily .primary").click();
+  await expect(page.locator(".guest-dialog")).toContainText("Nora");
+  await page.locator(".guest-dialog .switch-mode").click();
+  const auth = page.locator("dialog[open]");
+  await auth.locator(".switch-mode").click();
+  await expect(auth.locator("input[type=password]")).toHaveCount(0);
+  await auth.getByRole("button", { name: "Back" }).click();
+  await expect(auth.locator("input[type=password]")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator("header select").selectOption("es");
+  await expect(page.locator(".daily")).toContainText("Personajes del día");
+  expect(actions).toEqual([]);
 });

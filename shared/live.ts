@@ -1,4 +1,10 @@
 export type Person = {
+  code?: string;
+  messages?: number;
+  chats?: number;
+  author?: { id: string; username: string };
+  intro?: string;
+  full?: string;
   id: string;
   name: string;
   category: string;
@@ -15,6 +21,7 @@ export type LiveMessage = {
   isCompleted: boolean;
   isFailedCompleting: boolean;
   isImage?: boolean;
+  cursor?: string;
 };
 export type HistoryPage = {
   messages: LiveMessage[];
@@ -55,3 +62,63 @@ export async function* lines(source: ReadableStream<Uint8Array>) {
     await reader.cancel().catch(() => {});
   }
 }
+export const categories = [
+  "anime_manga",
+  "movies_tv_shows",
+  "games",
+  "books_comics",
+  "fantasy",
+  "historical",
+  "modern",
+  "original",
+] as const;
+export type Category = (typeof categories)[number];
+export type Tab = "all" | "trending" | "most_popular" | Category;
+export type Shelf = { key: string; items: Person[] };
+export type Creator = {
+  id: string;
+  username: string;
+  name: string;
+  picture: string;
+  bio: string;
+  followers: number;
+  characters: Person[];
+  nextCursor?: string | null;
+};
+export type Report = {
+  kind: "character" | "user" | "message";
+  id: string;
+  chat?: string;
+  cursor?: string;
+};
+export const reasons = {
+  user: [
+    "inappropriate_content",
+    "personal_attack",
+    "impersonation",
+    "spam",
+    "scam",
+    "hate_speech",
+    "other",
+  ],
+  character: [
+    "inappropriate_content",
+    "minor_safety",
+    "violent_content",
+    "hate_speech",
+    "copyright_violation",
+    "misleading",
+    "spam",
+    "other",
+  ],
+  message: [
+    "inappropriate_content",
+    "minor_safety",
+    "violent_content",
+    "hate_speech",
+    "misleading",
+    "poor_quality",
+    "other",
+  ],
+} as const;
+export type SavedHistory = HistoryPage & { at: number; top: number | null };
