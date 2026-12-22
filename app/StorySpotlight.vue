@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, ChevronLeft, ChevronRight, Sparkles } from "@lucide/vue";
+import { ChevronLeft, ChevronRight, MessageCircle } from "@lucide/vue";
 import { cast, type Lang } from "../shared/stories";
 import { labels } from "./labels";
 const props = defineProps<{ lang: Lang }>();
@@ -16,36 +16,28 @@ const t = (key: keyof typeof labels) => labels[key][props.lang];
 </script>
 <template>
   <div
-    class="spotlight"
+    class="daily hero"
+    tabindex="0"
     @keydown.left.prevent="step(-1)"
     @keydown.right.prevent="step(1)"
+    @click="$emit('open', star.id)"
   >
-    <button
-      class="hero"
-      :style="{ backgroundImage: 'url(/scenes/' + star.id + '.webp)' }"
-      @click="$emit('open', star.id)"
-    >
-      <img :src="'/' + star.id + '.jpg'" alt="" fetchpriority="high" >
-      <span class="sticker"><Sparkles />{{ t("spotlight") }}</span>
-      <span class="summary" aria-live="polite">
-        <strong>{{ star.name }}</strong>
-        <span>{{ star.role[lang] }}</span>
-      </span>
-      <span class="cta">{{ t("chat") }}<ArrowRight /></span>
-    </button>
+    <img :key="star.id" class="cover" :src="'/' + star.id + '.jpg'" alt="" >
+    <div class="daily-copy" aria-live="polite">
+      <span class="sticker">{{ t("spotlight") }}</span>
+      <h2>{{ star.name }}</h2>
+      <p>{{ star.role[lang] }}</p>
+      <button class="primary" @click.stop="$emit('open', star.id)">
+        <MessageCircle />{{ t("chat") }}
+      </button>
+    </div>
     <div class="steps">
-      <button :aria-label="t('previous')" @click="step(-1)">
+      <button :aria-label="t('previous')" @click.stop="step(-1)">
         <ChevronLeft />
       </button>
-      <button
-        v-for="(c, i) in slides"
-        :key="c.id"
-        :aria-label="c.name"
-        class="dot"
-        :aria-pressed="index === i"
-        @click="index = i"
-      />
-      <button :aria-label="t('next')" @click="step(1)"><ChevronRight /></button>
+      <button :aria-label="t('next')" @click.stop="step(1)">
+        <ChevronRight />
+      </button>
     </div>
   </div>
 </template>

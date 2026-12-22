@@ -1,6 +1,13 @@
 import { line } from "../shared/stories";
 import { labels } from "./labels";
 export const community = {
+  worlds: line(
+    "Explore worlds",
+    "Welten entdecken",
+    "Миры",
+    "Світи",
+    "Explora mundos",
+  ),
   all: line("All", "Alle", "Все", "Усі", "Todos"),
   for_you: line("For you", "Für dich", "Для вас", "Для вас", "Para ti"),
   most_popular: labels.popular,
@@ -94,7 +101,6 @@ export const community = {
     "Поскаржитися на повідомлення",
     "Denunciar mensaje",
   ),
-  reason: line("Reason", "Grund", "Причина", "Причина", "Motivo"),
   details: line("Details", "Details", "Подробности", "Подробиці", "Detalles"),
   sent: line(
     "Report sent",

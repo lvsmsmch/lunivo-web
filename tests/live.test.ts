@@ -193,3 +193,48 @@ test("Ktor history is chronological for variable precision timestamps and tied s
   expect(page.nextCursor).toBe("c");
   expect(page.messages.every((m) => m.cursor === "before")).toBe(true);
 });
+
+test("password reset steps are validated before they reach the service", () => {
+  const email = "reader@example.com",
+    code = "123456";
+  for (const ok of [
+    { action: "forgot", email },
+    { action: "check", email, code },
+    { action: "reset", email, code, password: "long enough" },
+  ])
+    expect(input.safeParse(ok).success).toBe(true);
+  for (const bad of [
+    { action: "forgot", email: "reader" },
+    { action: "check", email, code: "12" },
+    { action: "reset", email, password: "long enough" },
+  ])
+    expect(input.safeParse(bad).success).toBe(false);
+});
+test("pictures in a chat only come from the Lunivo image host", async () => {
+  const { orderedHistory } = await import("../server/lunivo");
+  const base = {
+    text: "",
+    chatId: "room",
+    createdAt: "2026-01-02T10:00:00Z",
+    isFromUser: false,
+    isCompleted: true,
+    isFailedCompleting: false,
+    isImage: true,
+  };
+  const { messages } = orderedHistory({
+    messages: [
+      {
+        ...base,
+        id: "ours",
+        imageUrl: "https://api.lunivo.q7apps.online/images/a.jpg",
+      },
+      { ...base, id: "other", imageUrl: "https://bad.example/a.jpg" },
+    ],
+  });
+  const find = (id: string) => messages.find((m) => m.id === id);
+  expect(find("ours")?.image).toBe(
+    "https://api.lunivo.q7apps.online/images/a.jpg",
+  );
+  expect(find("other")?.image).toBeFalsy();
+  expect(JSON.stringify(messages)).not.toContain("bad.example");
+});

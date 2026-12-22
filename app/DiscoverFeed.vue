@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronRight, ChevronLeft, MessageCircle, Info } from "@lucide/vue";
+import { ChevronRight, ChevronLeft, MessageCircle } from "@lucide/vue";
 import {
   categories,
   type Person,
@@ -12,11 +12,13 @@ import { community as ui } from "./community";
 import { labels } from "./labels";
 import { words, request, LiveError } from "./liveClient";
 import People from "./CharacterList.vue";
+import FeedSkeleton from "./FeedSkeleton.vue";
 const props = defineProps<{ lang: Lang; busy: boolean; preview?: boolean }>();
 const filter = defineModel<string>("filter", { required: true });
 const emit = defineEmits<{
   open: [person: Person];
   detail: [person: Person];
+  all: [];
   expired: [];
   top: [];
 }>();
@@ -25,7 +27,7 @@ const tab = ref<Tab>("all"),
   index = ref(0),
   shelves = ref<Shelf[]>([]),
   data = ref<Directory>({ items: [] }),
-  loading = ref(false),
+  loading = ref(true),
   error = ref("");
 const query = computed(() => filter.value.trim());
 const home = computed(() => tab.value === "all" && !query.value);
@@ -188,6 +190,7 @@ function swipe(e: TouchEvent) {
         @touchend.passive="swipe"
         @keydown.left.prevent="step(-1)"
         @keydown.right.prevent="step(1)"
+        @click="emit('detail', star)"
       >
         <img
           :key="star.id"
@@ -197,53 +200,39 @@ function swipe(e: TouchEvent) {
           alt=""
         >
         <div class="daily-copy">
-          <span>{{ labels.spotlight[lang] }}</span>
+          <span class="sticker">{{ labels.spotlight[lang] }}</span>
           <h2>{{ star.name }}</h2>
           <p>{{ star.description }}</p>
-          <div>
-            <button
-              class="primary"
-              :disabled="busy"
-              @click="emit('open', star)"
-            >
-              <MessageCircle />{{ labels.chat[lang] }}
-            </button>
-            <button
-              class="round"
-              :aria-label="ui.character[lang]"
-              @click="emit('detail', star)"
-            >
-              <Info />
-            </button>
-          </div>
+          <button
+            class="primary"
+            :disabled="busy"
+            @click.stop="emit('open', star)"
+          >
+            <MessageCircle />{{ labels.chat[lang] }}
+          </button>
         </div>
         <div v-if="slides.length > 1" class="steps">
-          <button
-            class="round"
-            :aria-label="labels.previous[lang]"
-            @click="step(-1)"
-          >
+          <button :aria-label="labels.previous[lang]" @click.stop="step(-1)">
             <ChevronLeft />
           </button>
-          <button
-            class="round"
-            :aria-label="labels.next[lang]"
-            @click="step(1)"
-          >
+          <button :aria-label="labels.next[lang]" @click.stop="step(1)">
             <ChevronRight />
           </button>
         </div>
       </div>
       <template v-for="(k, i) in groups" :key="k">
-        <div v-if="i === 2" class="worlds">
-          <button v-for="c in categories" :key="c" @click="select(c)">
-            <img
-              loading="lazy"
-              alt=""
-              :src="'/worlds/' + c + '.webp'"
-            ><span>{{ ui[c][lang] }}</span>
-          </button>
-        </div>
+        <template v-if="i === 2">
+          <h2>{{ ui.worlds[lang] }}</h2>
+          <div class="worlds">
+            <button v-for="c in categories" :key="c" @click="select(c)">
+              <img
+                loading="lazy"
+                alt=""
+                :src="'/worlds/' + c + '.webp'"
+              ><span>{{ ui[c][lang] }}</span>
+            </button>
+          </div>
+        </template>
         <h2>
           <button v-if="k !== 'for_you'" @click="select(k)">
             {{ ui[k][lang] }}<ChevronRight /></button
@@ -252,10 +241,8 @@ function swipe(e: TouchEvent) {
         <People
           :people="section(k).slice(0, i % 3 === 1 ? 6 : 12)"
           :lang="lang"
-          :busy="busy"
           :layout="i % 3 === 1 ? 'rows' : i % 3 === 2 ? 'tiles' : 'rail'"
-          @open="emit('open', $event)"
-          @detail="emit('detail', $event)"
+          @open="emit('detail', $event)"
         />
       </template>
     </div>
@@ -264,28 +251,37 @@ function swipe(e: TouchEvent) {
         :key="key"
         :people="data.items"
         :lang="lang"
-        :busy="busy"
-        @open="emit('open', $event)"
-        @detail="emit('detail', $event)"
+        @open="emit('detail', $event)"
       />
       <div v-if="!loading && !error && !data.items.length" class="none">
-        {{ labels.none[lang]
-        }}<button v-if="query" @click="filter = ''">
+        <p>{{ labels.none[lang] }}</p>
+        <button v-if="query && !preview" @click="filter = ''">
           {{ labels.reset[lang] }}
+        </button>
+      </div>
+      <div v-if="preview && query && !loading && !error" class="none">
+        <small>{{ words.previewOnly[lang] }}</small>
+        <button class="primary" @click="emit('all')">
+          {{ words.searchAll[lang] }}
         </button>
       </div>
       <button
         v-if="!loading && data.nextCursor"
-        class="retry more"
+        class="more"
         @click="load(true)"
       >
         {{ words.more[lang] }}
       </button>
     </template>
-    <p v-if="loading" class="waiting" role="status">…</p>
+    <template v-if="loading">
+      <p v-if="data.items.length" class="more" role="status">
+        <i class="dots" />
+      </p>
+      <FeedSkeleton v-else :grid="!home" />
+    </template>
     <p v-if="error" role="alert">
       {{ error }}
-      <button class="retry" @click="load(!!data.nextCursor)">
+      <button @click="load(!!data.nextCursor)">
         {{ labels.retry[lang] }}
       </button>
     </p>

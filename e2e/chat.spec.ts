@@ -41,8 +41,12 @@ test("search, cancel, retry, switch, restore and clear", async ({ page }) => {
   await page.route("**/api/chat", (route) => route.abort());
   await page.locator("textarea").press("Enter");
   await expect(page.getByText("Reply failed")).toBeVisible();
-  page.once("dialog", (d) => d.accept());
-  await page.getByRole("button", { name: "Clear local data" }).first().click();
+  const clear = page.getByRole("button", { name: "Clear history" }).first();
+  // Phones offer it in the catalogue, not inside a story.
+  if (!(await clear.isVisible()))
+    await page.locator("header button").first().click();
+  await clear.click();
+  await page.locator("dialog[open] .danger").click();
   await expect(first).toBeVisible();
   expect(
     await page.evaluate(() => localStorage.getItem("lunivo.stories.v1")),
@@ -116,7 +120,10 @@ test("spotlight, draft persistence and restarting only the active conversation",
   await hero.press("ArrowRight");
   await expect(hero).toContainText("Zoe");
   await hero.click();
-  await expect(page.locator("main")).toHaveCSS("background-image", /zoe\.webp/);
+  await expect(page.locator(".scene")).toHaveCSS(
+    "background-image",
+    /zoe\.webp/,
+  );
   await page.locator("textarea").fill("remember this");
   await expect
     .poll(() =>
@@ -129,8 +136,11 @@ test("spotlight, draft persistence and restarting only the active conversation",
   await page.locator(".poster").first().click();
   await page.locator(".suggestions button").last().click();
   await expect(page.locator(".response")).toContainText("Careful");
-  page.once("dialog", (d) => d.accept());
-  await page.getByRole("button", { name: "Restart story" }).click();
+  await page.getByRole("button", { name: /restart|start over/i }).click();
+  await page.locator("dialog[open] .switch-mode").click();
+  await expect(page.locator(".bubble")).not.toHaveCount(1);
+  await page.getByRole("button", { name: /restart|start over/i }).click();
+  await page.locator("dialog[open] .danger").click();
   await expect(page.locator(".bubble")).toHaveCount(1);
   await expect(page.locator(".suggestions button")).toHaveCount(2);
   await page.reload();

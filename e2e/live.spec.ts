@@ -79,23 +79,29 @@ test("guest chat keeps a single streamed reply, quota and open thread after relo
         return route.fulfill({ status: 400 });
     }
   });
+  await page.route("**/api/showcase", (r) =>
+    r.fulfill({ json: [{ key: "original", items: [person] }] }),
+  );
   await page.goto("/");
-  await page.locator(".guest-entry button").first().click();
+  await page.locator(".daily .primary").click();
   await page.locator(".guest-dialog button[type=submit]").click();
-  await page.locator(".live .poster").first().click();
   await page.locator(".live textarea").fill("A private message");
   await page.locator(".live .compose button[type=submit]").click();
   await expect(page.locator(".live .bubble.response")).toHaveText(
     "Hello there",
   );
-  await expect(page.locator(".live .compose small")).toContainText(
-    "Messages left 9",
+  await expect(page.locator(".live .compose > small")).toContainText(
+    "Messages left: 9",
   );
   exhausted = true;
   await page.locator(".live textarea").fill("Keep this draft");
   await page.locator(".live .compose button[type=submit]").click();
-  await expect(page.locator(".live .compose small")).toContainText(
-    "Messages left 0",
+  await expect(page.locator(".live .compose > small")).toContainText(
+    "Messages left: 0",
+  );
+  await expect(page.locator(".spent a")).toHaveAttribute(
+    "href",
+    /play\.google\.com/,
   );
   await expect(page.locator(".live textarea")).toHaveValue("Keep this draft");
   await expect(page.locator(".live .bubble.mine")).toHaveCount(1);
@@ -178,16 +184,18 @@ test("returning to tabs and profiles keeps the conversation private and reuses l
   await expect(page.locator(".daily")).toBeVisible();
   for (const i of [1, 2, 1]) {
     await page.locator(".tabs button").nth(i).click();
-    await expect(page.locator(".traffic")).toHaveText("54");
+    await expect(page.locator(".people .traffic")).toHaveText("54");
   }
   expect(counts.directory).toBe(2);
   await page.locator(".poster").first().click();
+  await expect(page).toHaveTitle("Nora · Lunivo");
+  await page.locator(".commands .primary").click();
   await expect(page.locator(".suggestions button")).toHaveCount(3);
   await expect(page.getByText("New reply")).toHaveCount(0);
   await page.locator(".compose textarea").fill("An unsent note");
   async function report() {
     const modal = page.getByRole("dialog");
-    await modal.locator("select").selectOption("other");
+    await modal.getByRole("radio", { name: "Other" }).check();
     await expect(modal.locator("button[type=submit]")).toBeDisabled();
     await modal.locator("textarea").fill("Test details");
     await modal.locator("button[type=submit]").click();
@@ -202,7 +210,7 @@ test("returning to tabs and profiles keeps the conversation private and reuses l
   await report();
   await page.locator(".author").click();
   await expect(page.locator(".byline")).toContainText("A writer");
-  await page.locator(".commands button").click();
+  await page.locator(".byline .quiet").click();
   await report();
   expect(reports).toEqual([
     "message/msg/other",
@@ -327,7 +335,7 @@ test("the first guest turn stays in place during delivery, navigation and stream
     }
   });
   await page.goto("/");
-  await page.locator(".poster").first().click();
+  await page.locator(".daily .primary").click();
   const opening = page.locator(".opening");
   await expect(opening).toContainText(intro);
   const greeting = await opening.elementHandle();
@@ -365,4 +373,109 @@ test("the first guest turn stays in place during delivery, navigation and stream
   ]);
   expect(sendCount).toBe(1);
   expect(streamCount).toBe(1);
+});
+
+test("replies show actions and pictures, and a guest can sign in without leaving", async ({
+  page,
+}) => {
+  const picture = "/scenes/nyla.webp",
+    slow = "/scenes/zoe.webp";
+  await page.route("**" + slow, async (r) => {
+    await new Promise((done) => setTimeout(done, 400));
+    await r.continue();
+  });
+  await page.setViewportSize({ width: 375, height: 560 });
+  const person = {
+    id: "char",
+    name: "Nora",
+    category: "games",
+    description: "A test",
+    picture: "",
+    scene: picture,
+    intro: "*She waves.* Hi!",
+  };
+  const reply = {
+    chatId: "room",
+    isFromUser: false,
+    isCompleted: true,
+    isFailedCompleting: false,
+  };
+  let failed = false;
+  await page.route("**/api/live", (r) => {
+    const d = r.request().postDataJSON() || {};
+    const json = (json: unknown) => r.fulfill({ json });
+    switch (d.action) {
+      case undefined:
+        return json({
+          enabled: true,
+          guests: true,
+          profile: { guest: true, username: "Tester", canChat: true },
+        });
+      case "recents":
+        return json([{ id: "room", person }]);
+      case "sections":
+        return json([{ key: "original", items: [person] }]);
+      case "open":
+        return json({ id: "room", person });
+      case "character":
+        return json(person);
+      case "history":
+        return json({
+          messages: [
+            { ...reply, id: "zero", text: "Hello", isFromUser: true },
+            { ...reply, id: "one", text: "*A nod.* Look at this." },
+            { ...reply, id: "two", text: "", isImage: true, image: slow },
+          ],
+        });
+      case "forgot":
+      case "check":
+        return json({ ok: true });
+      case "login":
+        failed = true;
+        return r.fulfill({ status: 401, json: {} });
+      case "reset":
+        return json({
+          profile: { guest: false, username: "Nina", canChat: true },
+        });
+      default:
+        return r.abort();
+    }
+  });
+  await page.goto("/#chat/room");
+  await expect(page.locator(".opening em")).toHaveText("She waves.");
+  await expect(page.locator(".response")).toHaveText("A nod. Look at this.");
+  await expect(page.locator(".picture img")).toHaveAttribute("src", slow);
+  // The latest message stays in view once the picture takes its place.
+  await expect
+    .poll(() =>
+      page
+        .locator(".picture img")
+        .evaluate((e: HTMLImageElement) => e.complete && e.clientHeight),
+    )
+    .toBeGreaterThan(100);
+  await expect
+    .poll(() =>
+      page
+        .locator(".log")
+        .evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight),
+    )
+    .toBeLessThan(3);
+  await page.locator("header .icon").first().click();
+  await page.locator(".me:visible, header .icon.mobile:visible").click();
+  await page.locator(".menu").getByText("Sign in").click();
+  const auth = page.locator("dialog[open]");
+  await auth.getByLabel("Email").fill("nina@example.com");
+  await auth.getByLabel("Password").fill("not-the-one");
+  await auth.locator("[type=submit]").click();
+  await expect(auth.getByRole("alert")).toBeVisible();
+  expect(failed).toBe(true);
+  await auth.locator(".forgot").click();
+  await auth.locator("[type=submit]").click();
+  await auth.locator(".code").fill("123456");
+  await auth.locator("[type=submit]").click();
+  await auth.getByLabel("New password").fill("a-better-one");
+  await auth.locator("[type=submit]").click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await page.locator(".me:visible, header .icon.mobile:visible").click();
+  await expect(page.locator(".menu h2")).toHaveText("Nina");
 });

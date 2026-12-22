@@ -21,6 +21,14 @@ export const input = z.discriminatedUnion("action", [
     code,
     password: password.min(8),
   }),
+  z.object({ action: z.literal("forgot"), email }),
+  z.object({ action: z.literal("check"), email, code }),
+  z.object({
+    action: z.literal("reset"),
+    email,
+    code,
+    password: password.min(8),
+  }),
   z.object({ action: z.literal("sections") }),
   z.object({ action: z.literal("character"), id: key }),
   z.object({
@@ -235,6 +243,7 @@ export const historyPage = z.object({
       isCompleted: z.boolean(),
       isFailedCompleting: z.boolean(),
       isImage: z.boolean().optional(),
+      imageUrl: z.string().nullish(),
     }),
   ),
   nextCursor: key.nullish(),
@@ -259,9 +268,9 @@ export function orderedHistory(
     );
   }
   const unique = new Map(
-    rows.map(({ createdAt: _createdAt, ...message }) => [
+    rows.map(({ createdAt: _createdAt, imageUrl, ...message }) => [
       message.id,
-      { ...message, cursor },
+      { ...message, image: picture(imageUrl) || undefined, cursor },
     ]),
   );
   return { nextCursor: page.nextCursor, messages: [...unique.values()] };

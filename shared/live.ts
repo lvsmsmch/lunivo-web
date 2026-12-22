@@ -21,6 +21,7 @@ export type LiveMessage = {
   isCompleted: boolean;
   isFailedCompleting: boolean;
   isImage?: boolean;
+  image?: string;
   cursor?: string;
 };
 export type HistoryPage = {

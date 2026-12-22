@@ -63,6 +63,8 @@ export default defineEventHandler(async (event) => {
   if (Number(getHeader(event, "content-length")) > 12000) fail(413);
   const clear = () => deleteCookie(event, cookie, options);
   const me = async () => session.parse(await json("/auth/me", token));
+  // A mistyped password is also a 401 and must not end the guest session.
+  let entering = false;
   try {
     if (method === "GET") {
       const user = await me();
@@ -114,22 +116,53 @@ export default defineEventHandler(async (event) => {
       data.action === "login" ||
       data.action === "signup" ||
       data.action === "start" ||
-      data.action === "verify"
+      data.action === "verify" ||
+      data.action === "forgot" ||
+      data.action === "check" ||
+      data.action === "reset"
     ) {
+      entering = true;
       const { action, ...credentials } = data;
-      if (action === "start" || action === "verify") {
-        await json("/auth/email/signup/" + action, undefined, credentials);
+      const step = {
+        start: "signup/start",
+        verify: "signup/verify",
+        forgot: "forgot-password",
+        check: "reset/verify",
+        reset: "reset-password",
+        signup: "signup/complete",
+        login: "login",
+      }[action];
+      if (action === "reset") {
+        const { email, code, password } = data;
+        await json("/auth/email/" + step, undefined, {
+          email,
+          code,
+          newPassword: password,
+        });
+      } else if (action !== "login" && action !== "signup") {
+        await json("/auth/email/" + step, undefined, credentials);
         return { ok: true };
       }
-      const route = action === "login" ? "login" : "signup/complete";
+      const entry =
+        action === "signup"
+          ? credentials
+          : {
+              email: data.email,
+              password: "password" in data ? data.password : "",
+            };
       const user = session.parse(
-        await json("/auth/email/" + route, undefined, {
-          ...credentials,
-          deviceId: crypto.randomUUID(),
-        }),
+        await json(
+          "/auth/email/" + (action === "signup" ? step : "login"),
+          undefined,
+          { ...entry, deviceId: crypto.randomUUID() },
+        ),
       );
       if (user.userPrivateInfo.isGuest) fail(403);
-      setCookie(event, cookie, user.userLoginInfo.sessionToken, options);
+      // A browser restart shouldn't sign people out of their own account.
+      setCookie(event, cookie, user.userLoginInfo.sessionToken, {
+        ...options,
+        maxAge: 60 * 24 * 60 * 60,
+      });
       return { profile: profile(user, mode) };
     }
     if (!token) fail(401);
@@ -326,7 +359,7 @@ export default defineEventHandler(async (event) => {
     );
   } catch (error) {
     if (error instanceof UpstreamError) {
-      if (error.status === 401) {
+      if (error.status === 401 && !entering) {
         clear();
         if (method === "GET") return site;
       }

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowUp, Pause, Flag } from "@lucide/vue";
+import { RichText } from "./markup";
 import { community as ui, starters } from "./community";
-import { words, request, post, LiveError } from "./liveClient";
+import { links, words, request, post, LiveError } from "./liveClient";
 import { labels } from "./labels";
 import { useChatScroll } from "./useChatScroll";
 import {
@@ -21,11 +22,11 @@ const props = defineProps<{
   limited: boolean;
   draft: string;
   allowance: string;
+  resets: string;
   lang: Lang;
 }>();
 const emit = defineEmits<{
   draft: [id: string, value: string];
-  detail: [];
   report: [value: Report];
   expired: [];
   refresh: [];
@@ -70,11 +71,16 @@ function bottom() {
   top.value = null;
   align();
 }
+let seen = 0;
 function position() {
   const el = pane.value;
   if (!active || !el?.isConnected || !el.clientHeight) return;
-  top.value =
-    el.scrollHeight - el.scrollTop - el.clientHeight < 30 ? null : el.scrollTop;
+  // A picture can load between our own scroll and this event. Growth alone
+  // doesn't mean the reader left the newest message, moving up does.
+  if (el.scrollHeight - el.scrollTop - el.clientHeight < 30) top.value = null;
+  else if (top.value !== null || el.scrollTop < seen - 1)
+    top.value = el.scrollTop;
+  seen = el.scrollTop;
 }
 function failed(e: unknown) {
   if (controller.signal.aborted) return;
@@ -311,19 +317,35 @@ function key(e: KeyboardEvent) {
         >
           {{ w("older") }}
         </button>
-        <div v-if="showOpening" class="bubble opening">
-          <button @click="emit('detail')">{{ person.name }}</button>
-          <p>{{ opening }}</p>
-        </div>
+        <p v-if="showOpening" class="bubble opening">
+          <RichText :text="opening" />
+        </p>
         <template v-for="msg in messages" :key="msg.localKey ?? msg.id">
-          <div v-if="!msg.isFromUser" class="speaker">
-            <button @click="emit('detail')">
-              <img
-                :src="person.picture || '/icon.png'"
-                alt=""
+          <p v-if="msg.isFromUser" class="bubble mine">{{ msg.text }}</p>
+          <div v-else class="reply">
+            <a
+              v-if="msg.image"
+              class="picture"
+              :href="msg.image"
+              target="_blank"
+              rel="noopener noreferrer"
+              ><img
+                :src="msg.image"
+                :alt="w('image')"
                 referrerpolicy="no-referrer"
-              >{{ person.name }}
-            </button>
+            ></a>
+            <p
+              v-else
+              class="bubble response"
+              :aria-busy="!msg.isCompleted && !msg.isFailedCompleting"
+            >
+              <template v-if="msg.isImage">{{ w("image") }}</template>
+              <RichText v-else-if="msg.text" :text="msg.text" />
+              <template v-else-if="msg.isFailedCompleting">{{
+                t("error")
+              }}</template>
+              <i v-else class="dots" />
+            </p>
             <button
               v-if="msg.isCompleted || msg.isFailedCompleting"
               class="flag"
@@ -341,19 +363,10 @@ function key(e: KeyboardEvent) {
               <Flag />
             </button>
           </div>
-          <p
-            class="bubble"
-            :aria-busy="!msg.isCompleted && !msg.isFailedCompleting"
-            :class="{ mine: msg.isFromUser, response: !msg.isFromUser }"
-          >
-            {{
-              msg.isImage
-                ? w("image")
-                : msg.text || (msg.isFailedCompleting ? t("error") : "…")
-            }}
-          </p>
         </template>
-        <p v-if="reading && !ready" class="history-state" role="status">…</p>
+        <p v-if="reading && !ready" class="history-state" role="status">
+          <i class="dots" />
+        </p>
         <small v-if="paused && last && !last.isCompleted">{{
           w("paused")
         }}</small>
@@ -417,6 +430,12 @@ function key(e: KeyboardEvent) {
       >
         <ArrowDown />
       </button>
+      <div v-if="limited" class="spent">
+        <p>{{ w("spent") }} {{ resets }}.</p>
+        <a :href="links.android" target="_blank" rel="noopener">{{
+          w("inApp")
+        }}</a>
+      </div>
       <form @submit.prevent="send()">
         <textarea
           ref="box"

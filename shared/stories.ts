@@ -1,4 +1,5 @@
-export type Lang = "en" | "ru" | "de" | "uk" | "es";
+export const languages = ["en", "de", "ru", "uk", "es"] as const;
+export type Lang = (typeof languages)[number];
 export const line = (
   en: string,
   de: string,

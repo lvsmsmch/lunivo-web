@@ -13,7 +13,7 @@ npm ci
 npm run dev
 ```
 
-Open [localhost:3100](http://localhost:3100). Enter sends a message. Shift+Enter inserts a newline. Return to Discover to open another chat. Use Restart story to reset just the current conversation or Clear local data to erase all saved history and drafts. Use the arrows in Today’s spotlight to step through the featured characters.
+Open [localhost:3100](http://localhost:3100). Enter sends a message. Shift+Enter inserts a newline. Return to Discover to open another chat. Use Restart story to reset just the current conversation or Clear history to erase all saved chats and drafts. Use the arrows in Today’s spotlight to step through the featured characters.
 
 ## Verify
 
@@ -45,11 +45,11 @@ flowchart LR
 
 The local default is the scripted experience. Set `NUXT_LUNIVO_ORIGIN` to the exact HTTPS origin without a trailing slash and `NUXT_LUNIVO_MODE` to one of the following values to activate live access.
 
-- `accounts` enables email and password login, signup with an email code, discovery, search, one-to-one history and streaming replies using the app allowance.
+- `accounts` enables email and password login, signup and password reset with an email code, discovery, search, one-to-one history and streaming replies using the app allowance.
 - `subscribers` requires the existing subscription flag from the app.
-- `guests` adds an explicit guest button. It requires Vercel ingress and a matching private `WEB_GUEST_KEY` on Ktor and the web server. The backend reserves each generation attempt against UTC daily limits of 10 per guest, 30 per network and 100 across web guests. Refresh and stream reconnection are free. The network key uses a daily HMAC of the Vercel address (IPv4 or an IPv6 /64). Shared connections can share a limit. Clearing cookies loses the guest session.
+- `guests` also lets a visitor chat without an account. It requires Vercel ingress and a matching private `WEB_GUEST_KEY` on Ktor and the web server. The backend reserves each generation attempt against UTC daily limits of 10 per guest, 30 per network and 100 across web guests. Refresh and stream reconnection are free. The network key uses a daily HMAC of the Vercel address (IPv4 or an IPv6 /64). Shared connections can share a limit. Clearing cookies loses the guest session.
 
-Session tokens are held in Secure, HttpOnly, SameSite=Strict host-only cookies. Guest access lasts 30 days or until logout. The server requires a matching origin, JSON and a custom header for mutations. Conversations are stored by Lunivo, and live drafts stay in memory. The web client displays incremental text snapshots. Pausing the display does not cancel server generation. Group conversations, images, billing and external identity providers remain in the mobile app.
+Session tokens are held in Secure, HttpOnly, SameSite=Strict host-only cookies. Guest access lasts 30 days or until logout. The server requires a matching origin, JSON and a custom header for mutations. Conversations are stored by Lunivo, and live drafts stay in memory. The web client displays incremental text snapshots. Pausing the display does not cancel server generation. Pictures sent in the app appear in the history. Group conversations, new pictures, billing and external identity providers remain in the mobile app.
 
 In guest mode the public landing page shows the anonymous Ktor showcase. Its search filters that preview only. Signing in or explicitly continuing as a guest unlocks the full directory, recent conversations, character and creator profiles, and reporting for public characters, creators and received messages. The category artwork is from Lunivo for Android.
 
@@ -64,7 +64,7 @@ Directory pages are reused for five minutes. The current tab keeps up to twelve 
 
 ## Assets
 
-Dante, Jin, Max, Nyla, Selene and Zoe use Lunivo's existing store portrait set. The launcher icon, colorful wordmark and Poster styling follow the Android app. The six backgrounds come from Lunivo’s chat cover collection. These images are project assets and are not licensed for third-party redistribution. The local stories are fictional. Inter, Sofia Sans and Sofia Sans Extra Condensed are served locally via Fontsource (OFL 1.1). Lucide supplies icons.
+Dante, Jin, Max, Nyla, Selene and Zoe use Lunivo's existing store portrait set. The launcher icon, colorful wordmark and Poster styling follow the Android app. The six backgrounds come from Lunivo’s chat cover collection. These images are project assets and are not licensed for third-party redistribution. The local stories are fictional. Sofia Sans and Sofia Sans Extra Condensed are served locally via Fontsource (OFL 1.1). Lucide supplies icons.
 
 ## Mobile view
 

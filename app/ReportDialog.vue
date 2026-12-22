@@ -43,9 +43,10 @@ async function submit() {
     aria-labelledby="report-title"
     @close="emit('close')"
     @cancel="busy && $event.preventDefault()"
+    @click.self="!busy && !text && modal?.close()"
   >
     <form @submit.prevent="submit">
-      <div>
+      <div class="dialog-head">
         <h2 id="report-title">
           {{
             sent
@@ -55,6 +56,7 @@ async function submit() {
         </h2>
         <button
           type="button"
+          class="icon"
           :disabled="busy"
           :aria-label="words.close[lang]"
           @click="modal?.close()"
@@ -63,30 +65,23 @@ async function submit() {
         </button>
       </div>
       <template v-if="!sent">
-        <label
-          >{{ ui.reason[lang]
-          }}<select v-model="reason" required>
-            <option disabled value="">—</option>
-            <option v-for="r in reasons[target.kind]" :key="r" :value="r">
-              {{ ui[r][lang] }}
-            </option>
-          </select></label
-        >
-        <label
+        <fieldset>
+          <label v-for="r in reasons[target.kind]" :key="r" class="option"
+            ><input v-model="reason" type="radio" name="reason" :value="r" >{{
+              ui[r][lang]
+            }}</label
+          >
+        </fieldset>
+        <label v-if="reason === 'other'"
           >{{ ui.details[lang]
-          }}<textarea
-            v-model="text"
-            rows="4"
-            maxlength="1000"
-            :required="reason === 'other'"
-          />
+          }}<textarea v-model="text" rows="3" maxlength="1000" required />
         </label>
         <p v-if="error" role="alert">{{ error }}</p>
         <button
           type="submit"
           :disabled="busy || !reason || (reason === 'other' && !text.trim())"
         >
-          {{ busy ? "…" : ui.report[lang] }}
+          {{ ui.report[lang] }}
         </button>
       </template>
     </form>
