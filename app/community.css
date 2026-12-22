@@ -605,7 +605,6 @@ header .chat-link,
     }
   }
   .people,
-  .bubble,
   .auth[open],
   .profile-body,
   .front {
@@ -754,4 +753,31 @@ header .chat-link,
 }
 .talking main {
   background-color: #251c20;
+}
+
+/* Keep the conversation stationary while text arrives. */
+.live .speaker {
+  min-height: 34px;
+}
+.log {
+  scrollbar-gutter: stable;
+}
+.messages .bubble {
+  backdrop-filter: none;
+}
+.messages .history-state {
+  align-self: center;
+}
+.live .messages .speaker {
+  max-width: 100%;
+}
+.live .messages .speaker .flag {
+  flex: none;
+}
+.shell:not(.live) .messages .response {
+  margin-top: 6px;
+}
+.messages button.retry {
+  overflow-wrap: anywhere;
+  max-width: 100%;
 }

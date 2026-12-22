@@ -229,6 +229,7 @@ export const historyPage = z.object({
     z.object({
       id: key,
       chatId: key,
+      createdAt: z.string().optional(),
       text: z.string(),
       isFromUser: z.boolean(),
       isCompleted: z.boolean(),
@@ -238,6 +239,33 @@ export const historyPage = z.object({
   ),
   nextCursor: key.nullish(),
 });
+// The database returns newest first. ISO_INSTANT can omit any trailing
+// group of fractional digits, so normalize precision before ordering rows.
+export function orderedHistory(
+  page: z.infer<typeof historyPage>,
+  cursor?: string,
+) {
+  const time = (stamp: string) =>
+    stamp.replace(
+      /(?:\.(\d+))?Z$/,
+      (_, fraction = "") => "." + fraction.padEnd(9, "0") + "Z",
+    );
+  const rows = [...page.messages].reverse();
+  if (rows.every((m) => m.createdAt)) {
+    rows.sort(
+      (a, b) =>
+        time(a.createdAt!).localeCompare(time(b.createdAt!)) ||
+        Number(b.isFromUser) - Number(a.isFromUser),
+    );
+  }
+  const unique = new Map(
+    rows.map(({ createdAt: _createdAt, ...message }) => [
+      message.id,
+      { ...message, cursor },
+    ]),
+  );
+  return { nextCursor: page.nextCursor, messages: [...unique.values()] };
+}
 export const sent = z.object({ isSuccess: z.boolean() });
 const frame = z.object({
   chunk: z.string(),

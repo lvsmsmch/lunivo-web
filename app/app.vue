@@ -15,9 +15,9 @@ import {
   ArrowUp,
   ArrowDown,
   Square,
-  RefreshCw,
   Clapperboard,
 } from "@lucide/vue";
+import { useChatScroll } from "./useChatScroll";
 import Feed from "./DiscoverFeed.vue";
 import LiveHome from "./LiveHome.vue";
 import AccountDialog from "./AccountDialog.vue";
@@ -153,6 +153,7 @@ const log = ref<HTMLElement>(),
 const last = computed(() => thread.value?.turns.at(-1)),
   busy = computed(() => last.value?.status === "stream");
 const key = "lunivo.stories.v1";
+useChatScroll(log, () => thread.value?.top === null);
 watch(lang, () => {
   try {
     localStorage.setItem(key + ".locale", lang.value);
@@ -170,7 +171,7 @@ function save() {
 }
 function remember() {
   const el = log.value;
-  if (el && thread.value) {
+  if (el?.isConnected && el.clientHeight && thread.value) {
     thread.value.top =
       el.scrollHeight - el.scrollTop - el.clientHeight < 22
         ? null
@@ -190,6 +191,7 @@ async function go(next = "", push = true) {
     history.pushState(null, "", next ? "#" + next : location.pathname);
   id.value = next;
   if (next) {
+    demo.value = true;
     threads.value[next] ??= fresh();
     threads.value[next]!.updated = Date.now();
     save();
@@ -210,7 +212,7 @@ function fitKeyboard() {
     "--viewport",
     viewport.height + "px",
   );
-  if (thread.value?.top === null) bottom();
+  if (thread.value?.top === null) nextTick(bottom);
 }
 onMounted(() => {
   fitKeyboard();
@@ -291,12 +293,16 @@ async function send(message?: string, retry = false) {
   if (!chat || active.has(who)) return;
   const text = (message ?? chat.draft).trim();
   if (!text) return;
-  if (retry) chat.turns.pop();
-  else if (message === undefined) chat.draft = "";
+  if (!retry && message === undefined) chat.draft = "";
   const controller = new AbortController();
   active.set(who, controller);
-  const turn: Turn = reactive({ text, reply: "", status: "stream" });
-  chat.turns.push(turn);
+  const previous = retry ? chat.turns.at(-1) : undefined;
+  const turn: Turn =
+    previous ?? reactive({ text, reply: "", status: "stream" });
+  if (previous) {
+    previous.status = "stream";
+    previous.reply = "";
+  } else chat.turns.push(turn);
   chat.updated = Date.now();
   save();
   await nextTick();
@@ -321,7 +327,7 @@ async function send(message?: string, retry = false) {
     while (!controller.signal.aborted) {
       const { done, value } = await reader.read();
       if (done) break;
-      // A scroll event may arrive a frame after the user moved the viewport.
+      // Respect manual scrolling even before its scroll event arrives.
       const viewport = log.value;
       if (
         id.value === who &&
@@ -352,7 +358,7 @@ async function send(message?: string, retry = false) {
 function enter(e: KeyboardEvent) {
   if (!e.shiftKey && !e.isComposing) {
     e.preventDefault();
-    void send();
+    if (!e.repeat) void send();
   }
 }
 </script>
@@ -516,18 +522,13 @@ function enter(e: KeyboardEvent) {
             <div class="speaker">
               <img :src="'/' + id + '.jpg'" alt="" >{{ current.name }}
             </div>
-            <p class="bubble">{{ current.opening[lang] }}</p>
+            <p class="bubble opening">{{ current.opening[lang] }}</p>
             <template v-for="(turn, i) in thread.turns" :key="i">
               <p class="bubble mine">{{ turn.text }}</p>
-              <div
-                v-if="turn.reply || turn.status === 'stream'"
-                class="speaker"
-              >
-                <img :src="'/' + id + '.jpg'" alt="" >{{ current.name }}
-              </div>
               <p
                 v-if="turn.reply || turn.status === 'stream'"
                 class="bubble response"
+                :aria-label="current.name"
                 aria-live="polite"
                 :aria-busy="turn.status === 'stream'"
               >
@@ -540,11 +541,13 @@ function enter(e: KeyboardEvent) {
               >
             </template>
             <button
-              v-if="last && !busy"
+              v-if="
+                last && (last.status === 'error' || last.status === 'stopped')
+              "
               class="retry"
               @click="send(last.text, true)"
             >
-              <RefreshCw />{{ t("retry") }}
+              {{ t("retry") }}
             </button>
           </div>
         </div>

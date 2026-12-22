@@ -9,6 +9,7 @@ import {
   person,
   direct,
   historyPage,
+  orderedHistory,
   session,
   profile,
   recents,
@@ -228,7 +229,7 @@ export default defineEventHandler(async (event) => {
       );
       return {
         id: result.chatSyncResponse.chatId,
-        person: person(c),
+        person: { ...person(c), intro: c.initialMessage || "" },
         updated: new Date().toISOString(),
       };
     }
@@ -243,12 +244,7 @@ export default defineEventHandler(async (event) => {
         ),
       );
       if (rows.messages.some((m) => m.chatId !== data.chat)) fail(502);
-      return {
-        ...rows,
-        messages: rows.messages
-          .reverse()
-          .map((m) => ({ ...m, cursor: data.cursor })),
-      };
+      return orderedHistory(rows, data.cursor);
     }
     const chat = direct.parse(await json(path, token));
     if (chat.id !== data.chat) fail(403);
@@ -275,9 +271,10 @@ export default defineEventHandler(async (event) => {
       if (!result.isSuccess) fail(429);
       return { message, mine, quota: allowance };
     }
-    // Only the latest assistant turn can be regenerated or reattached.
-    const last = historyPage.parse(await json(path + "/messages?size=1", token))
-      .messages[0];
+    // Only the latest assistant turn can be reattached.
+    const last = orderedHistory(
+      historyPage.parse(await json(path + "/messages?size=2", token)),
+    ).messages.at(-1);
     if (
       !last ||
       last.chatId !== data.chat ||

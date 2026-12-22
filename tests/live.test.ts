@@ -160,3 +160,36 @@ test("report validation follows the target and doesn't accept an arbitrary path"
     expect(input.safeParse({ ...base, ...change }).success).toBe(false);
   }
 });
+
+test("Ktor history is chronological for variable precision timestamps and tied send/reply pairs", async () => {
+  const { orderedHistory } = await import("../server/lunivo");
+  function message(id: string, stamp: string, isFromUser = false) {
+    return {
+      id,
+      text: id,
+      chatId: "room",
+      createdAt: "2026-01-02T10:00:00" + stamp + "Z",
+      isFromUser,
+      isCompleted: true,
+      isFailedCompleting: false,
+    };
+  }
+  const rows = [
+    message("a", ".336000002"),
+    message("b", ".336000001", true),
+    message("first", ""),
+    message("mine", ".223", true),
+    message("reply", ".223"),
+    message("mine", ".223", true),
+  ];
+  const page = orderedHistory({ messages: rows, nextCursor: "c" }, "before");
+  expect(page.messages.map((m) => m.id)).toEqual([
+    "first",
+    "mine",
+    "reply",
+    "b",
+    "a",
+  ]);
+  expect(page.nextCursor).toBe("c");
+  expect(page.messages.every((m) => m.cursor === "before")).toBe(true);
+});

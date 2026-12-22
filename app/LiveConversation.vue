@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Pause, Flag } from "@lucide/vue";
 import { community as ui, starters } from "./community";
 import { words, request, post, LiveError } from "./liveClient";
 import { labels } from "./labels";
+import { useChatScroll } from "./useChatScroll";
 import {
   lines,
   type Conversation,
@@ -10,85 +11,103 @@ import {
   type HistoryPage,
   type EventText,
   type Quota,
-  type SavedHistory,
   type Report,
+  type Person,
 } from "../shared/live";
 import type { Lang } from "../shared/stories";
+
 const props = defineProps<{
   conversation: Conversation;
-  histories: Map<string, SavedHistory>;
   limited: boolean;
   draft: string;
   allowance: string;
   lang: Lang;
 }>();
 const emit = defineEmits<{
-  draft: [value: string];
+  draft: [id: string, value: string];
   detail: [];
   report: [value: Report];
   expired: [];
   refresh: [];
-  sent: [];
+  sent: [chat: Conversation];
   quota: [value: Quota];
 }>();
-const id = props.conversation.id;
-const person = props.conversation.person;
+const { id, person } = props.conversation;
 const t = (key: keyof typeof labels) => labels[key][props.lang];
 const w = (key: keyof typeof words) => words[key][props.lang];
-const messages = ref<LiveMessage[]>([]),
+
+// A new turn has a stable DOM identity even before Ktor returns the message IDs.
+type Row = LiveMessage & { localKey?: string };
+const messages = ref<Row[]>([]),
   cursor = ref<string | null>();
 const last = computed(() => messages.value.at(-1));
-const busy = ref(false),
+const reading = ref(false),
+  sending = ref(false),
   watching = ref(false),
   paused = ref(false),
   error = ref(""),
   ready = ref(false);
-const pane = ref<HTMLElement>(),
-  box = ref<HTMLTextAreaElement>(),
-  follow = ref(true);
-let watchingController: AbortController | undefined;
-let gone = false;
-const controller = new AbortController();
-let readAt = 0;
-onBeforeUnmount(() => {
-  if (
+const busy = computed(() => reading.value || sending.value || watching.value);
+const unsent = ref("");
+const opening = ref(person.intro || person.description);
+const showOpening = computed(
+  () =>
     ready.value &&
-    !busy.value &&
-    !watching.value &&
-    !paused.value &&
-    !error.value
-  ) {
-    if (props.histories.size >= 20)
-      props.histories.delete(props.histories.keys().next().value!);
-    props.histories.set(id, {
-      messages: messages.value,
-      nextCursor: cursor.value,
-      at: readAt,
-      top: follow.value ? null : (pane.value?.scrollTop ?? null),
-    });
-  }
-  gone = true;
-  controller.abort();
-  watchingController?.abort();
-});
+    !cursor.value &&
+    !!opening.value &&
+    (!messages.value.length || messages.value[0]?.isFromUser),
+);
+const pane = ref<HTMLElement>(),
+  box = ref<HTMLTextAreaElement>();
+const controller = new AbortController();
+let watchingController: AbortController | undefined;
+let active = true,
+  readAt = 0,
+  localSequence = 0;
+const top = ref<number | null>(null);
+const align = useChatScroll(pane, () => active && top.value === null);
 function bottom() {
-  if (pane.value) pane.value.scrollTop = pane.value.scrollHeight;
-  follow.value = true;
+  top.value = null;
+  align();
 }
 function position() {
   const el = pane.value;
-  if (el) follow.value = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
+  if (!active || !el?.isConnected || !el.clientHeight) return;
+  top.value =
+    el.scrollHeight - el.scrollTop - el.clientHeight < 30 ? null : el.scrollTop;
 }
 function failed(e: unknown) {
-  if (gone) return;
+  if (controller.signal.aborted) return;
   if (e instanceof LiveError && e.status === 401) emit("expired");
   else
     error.value = w(
       e instanceof LiveError && e.status === 429 ? "limit" : "failed",
     );
 }
+function historyPage(before?: string | null) {
+  return request<HistoryPage>(
+    "history",
+    { chat: id, cursor: before ?? undefined },
+    controller.signal,
+  );
+}
+// Ktor streams snapshots. A lost connection can leave the browser holding
+// only the first few words even though the full reply was saved.
+async function reconcile(message: LiveMessage) {
+  const page = await historyPage();
+  if (controller.signal.aborted) return false;
+  const saved = page.messages.find(
+    (m) => m.id === message.id && m.chatId === id && !m.isFromUser,
+  );
+  if (!saved) return false;
+  if (saved.isCompleted || saved.text.length >= message.text.length)
+    message.text = saved.text;
+  message.isCompleted = saved.isCompleted;
+  message.isFailedCompleting = saved.isFailedCompleting;
+  return saved.isCompleted || saved.isFailedCompleting;
+}
 async function watchReply(message: LiveMessage) {
-  if (watching.value || gone) return;
+  if (watching.value || controller.signal.aborted) return;
   const stream = new AbortController();
   watchingController = stream;
   watching.value = true;
@@ -103,44 +122,79 @@ async function watchReply(message: LiveMessage) {
     for await (const line of lines(res.body)) {
       if (stream.signal.aborted) return;
       const update: EventText = JSON.parse(line);
-      position();
-      message.text = update.chunk;
+      if (update.chunk || update.isComplete) message.text = update.chunk;
       message.isCompleted = update.isComplete;
       message.isFailedCompleting = update.isFailed;
-      await nextTick();
-      if (follow.value) bottom();
       if (update.isComplete || update.isFailed) return;
     }
     throw Error();
   } catch (e) {
-    if (!stream.signal.aborted) failed(e);
+    if (stream.signal.aborted) return;
+    if (e instanceof LiveError && e.status === 401) {
+      failed(e);
+      return;
+    }
+    try {
+      if (await reconcile(message)) return;
+    } catch (recoveryError) {
+      if (recoveryError instanceof LiveError && recoveryError.status === 401) {
+        failed(recoveryError);
+        return;
+      }
+    }
     paused.value = true;
   } finally {
     watching.value = false;
-    if (stream.signal.aborted) paused.value = true;
+    if (
+      stream.signal.aborted &&
+      !message.isCompleted &&
+      !message.isFailedCompleting
+    )
+      paused.value = true;
+    watchingController = undefined;
   }
 }
 async function read(older = false) {
-  if (busy.value || watching.value) return;
-  busy.value = true;
+  if (busy.value) return;
+  reading.value = true;
   error.value = "";
-  const prev = pane.value?.scrollHeight || 0;
   try {
-    const result = await request<HistoryPage>(
-      "history",
-      { chat: id, cursor: older ? cursor.value : undefined },
-      controller.signal,
-    );
+    const page = await historyPage(older ? cursor.value : undefined);
+    if (controller.signal.aborted) return;
+    // The sync list omits the authored opening. Retrieve it only at the
+    // beginning of the history and never when the first server row is a greeting.
+    if (
+      !page.nextCursor &&
+      person.intro === undefined &&
+      (!page.messages.length || page.messages[0]?.isFromUser)
+    ) {
+      try {
+        const full = await request<Person>(
+          "character",
+          { id: person.id },
+          controller.signal,
+        );
+        opening.value = full.intro || person.description;
+      } catch (e) {
+        if (e instanceof LiveError && e.status === 401) throw e;
+      }
+    }
+    if (controller.signal.aborted) return;
+    const prev = pane.value?.scrollHeight || 0;
+    const prevTop = pane.value?.scrollTop || 0;
+    const known = new Set(messages.value.map((m) => m.id));
     messages.value = older
-      ? [...result.messages, ...messages.value]
-      : result.messages;
-    cursor.value = result.nextCursor;
+      ? [...page.messages.filter((m) => !known.has(m.id)), ...messages.value]
+      : page.messages;
+    cursor.value = page.nextCursor;
     if (!older) readAt = Date.now();
     ready.value = true;
+    reading.value = false;
     await nextTick();
-    if (older && pane.value)
-      pane.value.scrollTop += pane.value.scrollHeight - prev;
-    else bottom();
+    if (older && active && pane.value) {
+      pane.value.scrollTop = prevTop + pane.value.scrollHeight - prev;
+      position();
+    } else if (active && top.value === null) bottom();
     const tail = last.value;
     if (
       !older &&
@@ -154,77 +208,94 @@ async function read(older = false) {
   } catch (e) {
     failed(e);
   } finally {
-    busy.value = false;
+    reading.value = false;
   }
 }
-onMounted(async () => {
-  const hit = props.histories.get(id);
-  props.histories.delete(id);
-  if (!hit || Date.now() - hit.at > 120000) {
-    void read();
-    return;
-  }
-  readAt = hit.at;
-  messages.value = hit.messages;
-  cursor.value = hit.nextCursor;
-  ready.value = true;
+onMounted(() => void read());
+onActivated(async () => {
+  active = true;
   await nextTick();
-  if (hit.top === null) bottom();
-  else if (pane.value) {
-    pane.value.scrollTop = hit.top;
-    position();
-  }
+  if (
+    ready.value &&
+    Date.now() - readAt > 120000 &&
+    !busy.value &&
+    !paused.value &&
+    top.value === null
+  )
+    void read();
+  if (top.value === null) align();
+  else if (pane.value) pane.value.scrollTop = top.value;
+});
+onDeactivated(() => {
+  active = false;
+});
+onBeforeUnmount(() => {
+  active = false;
+  controller.abort();
+  watchingController?.abort();
 });
 async function send(prompt?: string) {
   const text = prompt ?? props.draft.trim();
-  if (busy.value || watching.value || !ready.value || props.limited || !text)
-    return;
-  if (prompt) emit("draft", text);
-  busy.value = true;
+  if (busy.value || !ready.value || props.limited || !text) return;
+  sending.value = true;
   error.value = "";
   paused.value = false;
+  const key = "local:" + ++localSequence;
+  const base = { chatId: id, isFailedCompleting: false, isCompleted: false };
+  const mine = reactive<Row>({
+    ...base,
+    id: key,
+    localKey: key,
+    text,
+    isFromUser: true,
+  });
+  const reply = reactive<Row>({
+    ...base,
+    id: key + "-answer",
+    localKey: key + "-answer",
+    text: "",
+    isFromUser: false,
+  });
+  messages.value.push(mine, reply);
+  if (!prompt) emit("draft", id, "");
+  top.value = null;
+  nextTick(() => {
+    if (!active) return;
+    bottom();
+    box.value?.focus({ preventScroll: true });
+  });
   try {
     const result = await request<{
       message: string;
-      mine?: string;
+      mine: string;
       quota?: Quota;
     }>("send", { chat: id, text }, controller.signal);
-    if (gone) return;
+    if (controller.signal.aborted) return;
     if (result.quota) emit("quota", result.quota);
-    if (props.draft.trim() === text) emit("draft", "");
-    messages.value.push({
-      chatId: id,
-      id: result.mine!,
-      text,
-      isFromUser: true,
-      isCompleted: true,
-      isFailedCompleting: false,
-    });
+    mine.id = result.mine;
+    mine.isCompleted = true;
+    reply.id = result.message;
     readAt = Date.now();
-    messages.value.push({
-      chatId: id,
-      id: result.message,
-      text: "",
-      isFromUser: false,
-      isCompleted: false,
-      isFailedCompleting: false,
-    });
-    emit("sent");
-    await nextTick();
-    bottom();
-    box.value?.focus({ preventScroll: true });
-    void watchReply(last.value!);
+    emit("sent", props.conversation);
+    void watchReply(reply);
   } catch (e) {
-    if (!gone && e instanceof LiveError && e.status === 429) emit("refresh");
+    if (controller.signal.aborted) return;
+    messages.value.splice(-2);
+    if (!props.draft) emit("draft", id, text);
+    else if (props.draft !== text) {
+      // Preserve a second draft typed while delivery was pending.
+      unsent.value = text;
+    }
+    if (e instanceof LiveError && e.status === 429) emit("refresh");
     failed(e);
   } finally {
-    busy.value = false;
+    sending.value = false;
   }
 }
 function key(e: KeyboardEvent) {
   if (!e.shiftKey && !e.isComposing) {
     e.preventDefault();
-    void send();
+    if (!e.repeat) void send();
   }
 }
 </script>
@@ -235,16 +306,16 @@ function key(e: KeyboardEvent) {
         <button
           v-if="cursor"
           class="retry"
-          :disabled="busy || watching"
+          :disabled="busy"
           @click="read(true)"
         >
           {{ w("older") }}
         </button>
-        <div v-if="ready && !messages.length" class="bubble">
+        <div v-if="showOpening" class="bubble opening">
           <button @click="emit('detail')">{{ person.name }}</button>
-          <p>{{ person.intro || person.description }}</p>
+          <p>{{ opening }}</p>
         </div>
-        <template v-for="msg in messages" :key="msg.id">
+        <template v-for="msg in messages" :key="msg.localKey ?? msg.id">
           <div v-if="!msg.isFromUser" class="speaker">
             <button @click="emit('detail')">
               <img
@@ -272,6 +343,7 @@ function key(e: KeyboardEvent) {
           </div>
           <p
             class="bubble"
+            :aria-busy="!msg.isCompleted && !msg.isFailedCompleting"
             :class="{ mine: msg.isFromUser, response: !msg.isFromUser }"
           >
             {{
@@ -281,11 +353,22 @@ function key(e: KeyboardEvent) {
             }}
           </p>
         </template>
-        <p v-if="busy" class="bubble" role="status">…</p>
+        <p v-if="reading && !ready" class="history-state" role="status">…</p>
         <small v-if="paused && last && !last.isCompleted">{{
           w("paused")
         }}</small>
         <p v-if="error" role="alert">{{ error }}</p>
+        <button
+          v-if="unsent"
+          class="retry"
+          :disabled="busy || !!draft"
+          @click="
+            emit('draft', id, unsent);
+            unsent = '';
+          "
+        >
+          {{ t("retry") }} · {{ unsent }}
+        </button>
 
         <button v-if="!busy && !ready && error" class="retry" @click="read()">
           {{ t("retry") }}
@@ -314,7 +397,6 @@ function key(e: KeyboardEvent) {
           !limited &&
           !draft.trim() &&
           !busy &&
-          !watching &&
           (!messages.length || (messages.length === 1 && !last?.isFromUser))
         "
         class="suggestions"
@@ -328,7 +410,7 @@ function key(e: KeyboardEvent) {
         </button>
       </div>
       <button
-        v-if="!follow"
+        v-if="top !== null"
         class="down"
         :aria-label="t('latest')"
         @click="bottom"
@@ -343,7 +425,9 @@ function key(e: KeyboardEvent) {
           :placeholder="t('input')"
           rows="1"
           maxlength="1000"
-          @input="emit('draft', ($event.target as HTMLTextAreaElement).value)"
+          @input="
+            emit('draft', id, ($event.target as HTMLTextAreaElement).value)
+          "
           @keydown.enter="key"
         />
         <button

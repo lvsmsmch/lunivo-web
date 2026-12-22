@@ -25,7 +25,7 @@ import type {
   Profile,
   Report,
   Creator,
-  SavedHistory, Category
+  Category,
 } from "../shared/live";
 const props = defineProps<{ profile: Profile; start?: Person }>();
 const emit = defineEmits<{ exit: [expired: boolean]; refresh: [] }>();
@@ -68,7 +68,7 @@ const allowance = computed(() => {
 });
 const recent = ref<Conversation[]>([]),
   current = ref<Conversation>();
-const histories = new Map<string, SavedHistory>();
+
 const drafts = reactive<Record<string, string>>({});
 const pane = ref<HTMLElement>(),
   filter = ref(""),
@@ -169,6 +169,9 @@ async function page(more = false) {
     if (!ctl.signal.aborted) loading.value = false;
   }
 }
+function updateDraft(chatId: string, value: string) {
+  drafts[chatId] = value;
+}
 function promote(chat: Conversation) {
   recent.value = [chat, ...recent.value.filter((c) => c.id !== chat.id)];
 }
@@ -232,7 +235,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true;
   controller?.abort();
-  histories.clear();
+
   window.removeEventListener("popstate", restore);
 });
 </script>
@@ -339,23 +342,24 @@ onBeforeUnmount(() => {
       </p>
       <section v-if="!profile.canChat">{{ w("subscribed") }}</section>
       <template v-else>
-        <Chat
-          v-if="current"
-          :key="current.id"
-          :conversation="current"
-          :histories="histories"
-          :allowance="allowance"
-          :limited="quota?.remaining === 0"
-          :lang="lang"
-          :draft="drafts[current.id] || ''"
-          @quota="quota = $event"
-          @report="report = $event"
-          @detail="details(current.person)"
-          @draft="drafts[current.id] = $event"
-          @refresh="emit('refresh')"
-          @expired="emit('exit', true)"
-          @sent="promote(current)"
-        />
+        <KeepAlive :max="12">
+          <Chat
+            v-if="current"
+            :key="current.id"
+            :conversation="current"
+            :allowance="allowance"
+            :limited="quota?.remaining === 0"
+            :lang="lang"
+            :draft="drafts[current.id] || ''"
+            @quota="quota = $event"
+            @report="report = $event"
+            @detail="details(current.person)"
+            @draft="updateDraft"
+            @refresh="emit('refresh')"
+            @expired="emit('exit', true)"
+            @sent="promote"
+          />
+        </KeepAlive>
         <section v-if="isPage" class="profile-page">
           <div v-if="character" class="profile-body">
             <img

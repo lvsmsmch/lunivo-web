@@ -121,4 +121,3 @@ export const reasons = {
     "other",
   ],
 } as const;
-export type SavedHistory = HistoryPage & { at: number; top: number | null };

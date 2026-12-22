@@ -256,3 +256,113 @@ test("browse before joining, return to sign in and change language", async ({
   await expect(page.locator(".daily")).toContainText("Personajes del día");
   expect(actions).toEqual([]);
 });
+
+test("the first guest turn stays in place during delivery, navigation and stream recovery", async ({
+  page,
+}) => {
+  const intro = "Доброе утро!";
+  const person = {
+    id: "char",
+    name: "Nora",
+    category: "games",
+    description: "A description",
+    picture: "",
+    scene: "/scenes/nyla.webp",
+  };
+  const thread = { person, id: "room" };
+  const messages: object[] = [];
+  let sendCount = 0,
+    streamCount = 0;
+  let unblock!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    unblock = resolve;
+  });
+  await page.route("**/api/live", async (r) => {
+    const d = r.request().postDataJSON() || {};
+    const reply = (json: unknown) => r.fulfill({ json });
+    switch (d.action) {
+      case undefined:
+        return reply({
+          enabled: true,
+          guests: true,
+          profile: { guest: true, username: "Tester", canChat: true },
+        });
+      case "recents":
+        return reply(messages.length ? [thread] : []);
+      case "sections":
+        return reply([{ key: "original", items: [person] }]);
+      case "history":
+        return reply({ messages });
+      case "open":
+        return reply({ ...thread, person: { ...person, intro } });
+      case "character":
+        return reply({ ...person, intro });
+      case "send": {
+        sendCount++;
+        await gate;
+        const info = {
+          chatId: "room",
+          isCompleted: true,
+          isFailedCompleting: false,
+        };
+        messages.push(
+          { ...info, id: "one", isFromUser: true, text: d.text },
+          { ...info, id: "two", isFromUser: false, text: "Полный ответ" },
+        );
+        return reply({ mine: "one", message: "two" });
+      }
+      case "stream":
+        streamCount++;
+        return r.fulfill({
+          contentType: "application/x-ndjson",
+          body:
+            JSON.stringify({
+              chunk: "Пол",
+              isComplete: false,
+              isFailed: false,
+            }) + "\n",
+        });
+      default:
+        return r.abort();
+    }
+  });
+  await page.goto("/");
+  await page.locator(".poster").first().click();
+  const opening = page.locator(".opening");
+  await expect(opening).toContainText(intro);
+  const greeting = await opening.elementHandle();
+  await page.locator(".compose textarea").fill("Привет");
+  await page.locator(".compose textarea").press("Enter");
+  await expect(page.locator(".messages .bubble")).toHaveCount(3);
+  await expect(page.locator(".mine")).toHaveText("Привет");
+  await expect(page.locator(".compose textarea")).toHaveValue("");
+  const mine = await page.locator(".mine").elementHandle();
+  await page.locator(".chat-link").click();
+  await expect(page.locator(".profile-page")).toBeVisible();
+  unblock();
+  await expect.poll(() => streamCount).toBe(1);
+  await page.goBack();
+  await expect(page.locator(".messages .bubble")).toHaveText([
+    /Доброе утро!/,
+    "Привет",
+    "Полный ответ",
+  ]);
+  expect(
+    await greeting!.evaluate(
+      (node) => node === document.querySelector(".messages .bubble"),
+    ),
+  ).toBe(true);
+  expect(
+    await mine!.evaluate((node) => node === document.querySelector(".mine")),
+  ).toBe(true);
+  await expect(page.locator(".compose textarea")).toHaveValue("");
+  await expect(page.locator("[role=alert]")).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator(".messages .bubble")).toHaveText([
+    /Доброе утро!/,
+    "Привет",
+    "Полный ответ",
+  ]);
+  expect(sendCount).toBe(1);
+  expect(streamCount).toBe(1);
+});

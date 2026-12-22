@@ -29,7 +29,12 @@ test("search, cancel, retry, switch, restore and clear", async ({ page }) => {
     .filter({ hasText: "Nyla" })
     .click();
   await expect(reply).toContainText("last page", { timeout: 8000 });
-  await expect(page.locator(".retry")).toBeVisible({ timeout: 8000 });
+  await expect(page.locator(".response").last()).toHaveAttribute(
+    "aria-busy",
+    "false",
+    { timeout: 8000 },
+  );
+  await expect(page.locator(".retry")).toHaveCount(0);
   await page.reload();
   await expect(page.locator("textarea")).toHaveValue("a draft");
   await expect(reply).toContainText("last page");
@@ -72,7 +77,12 @@ test("restores a reading position and keeps it during streaming", async ({
   await page.locator("textarea").press("Enter");
   await expect(page.locator(".response").last()).toContainText("Hey");
   await log.evaluate((e) => (e.scrollTop = 235));
-  await expect(page.locator(".retry")).toBeVisible({ timeout: 8000 });
+  await expect(page.locator(".response").last()).toHaveAttribute(
+    "aria-busy",
+    "false",
+    { timeout: 8000 },
+  );
+  await expect(page.locator(".retry")).toHaveCount(0);
   expect(await log.evaluate((e) => e.scrollTop)).toBe(235);
   await page.reload();
   await expect.poll(() => log.evaluate((e) => e.scrollTop)).toBe(235);
@@ -131,4 +141,65 @@ test("spotlight, draft persistence and restarting only the active conversation",
     .filter({ hasText: "Zoe" })
     .click();
   await expect(page.locator("textarea")).toHaveValue("remember this");
+});
+
+test("demo keeps its opening and stable turns through two replies and a keyboard resize", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/#nyla");
+  await page.locator("header select").selectOption("ru");
+  const log = page.locator(".log");
+  const welcome = log.locator(".opening");
+  await expect(welcome).toBeVisible();
+  const greeting = await welcome.innerText();
+  const first = await welcome.elementHandle();
+  await page.locator(".suggestions button").first().click();
+  await expect(log.locator(".bubble")).toHaveCount(3);
+  await expect(log.locator(".response").last()).toHaveAttribute(
+    "aria-busy",
+    "false",
+    { timeout: 10000 },
+  );
+  await page.locator("textarea").fill("Привет");
+  await page.locator("textarea").press("Enter");
+  await expect(log.locator(".response").last()).toHaveAttribute(
+    "aria-busy",
+    "false",
+    { timeout: 10000 },
+  );
+  await expect(welcome).toHaveText(greeting);
+  expect(
+    await first!.evaluate(
+      (n) => n === document.querySelector(".messages .bubble"),
+    ),
+  ).toBe(true);
+  expect(
+    await log
+      .locator(".bubble")
+      .evaluateAll((items) => items.map((n) => n.className)),
+  ).toEqual([
+    "bubble opening",
+    "bubble mine",
+    "bubble response",
+    "bubble mine",
+    "bubble response",
+  ]);
+  expect(
+    await log
+      .locator(".bubble")
+      .evaluateAll((items) =>
+        items.every((n) => getComputedStyle(n).animationName === "none"),
+      ),
+  ).toBe(true);
+  await expect(page.locator(".retry")).toHaveCount(0);
+  await page.setViewportSize({ width: 375, height: 425 });
+  const gap = () =>
+    log.evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight);
+  await expect.poll(gap).toBeLessThan(3);
+  await page.reload();
+  await expect(log.locator(".bubble")).toHaveCount(5);
+  await expect(welcome).toHaveText(greeting);
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(gap).toBeLessThan(3);
 });
