@@ -1,87 +1,69 @@
 <script setup lang="ts">
-// Angles and droplet radii from LunivoMark in the mobile client.
-const rays = [
-  [-92, 100, 26, 13],
-  [-48, 74, 23, 10],
-  [-10, 95, 25, 12],
-  [30, 66, 22, 9.5],
-  [66, 97, 25, 12],
-  [108, 72, 23, 10],
-  [146, 93, 25, 11.5],
-  [186, 68, 22, 9.5],
-  [224, 90, 24, 11.5],
-] as const;
-const shape = useId();
+// Same geometry as FaceLogo.kt in the mobile client, in hundredths of the circle.
+const fill = useId();
 </script>
 <template>
-  <span class="wordmark"
-    >Lunivo<svg viewBox="-112 -112 224 224" aria-hidden="true">
+  <span class="wordmark" role="img" aria-label="Lunivo"
+    ><span aria-hidden="true">Luniv</span
+    ><svg viewBox="-50 -50 100 100" aria-hidden="true">
       <defs>
-        <clipPath :id="shape">
-          <circle r="24" />
-          <circle cx="86" cy="-66" r="7.5" />
-          <circle cx="-90" cy="46" r="6" />
-          <path
-            v-for="[angle, extent, base, drop] in rays"
-            :key="angle"
-            :transform="'rotate(' + angle + ')'"
-            :d="
-              [
-                'M0',
-                -base / 2,
-                'L',
-                extent - drop * 1.78,
-                -drop * 0.62,
-                'A',
-                drop,
-                drop,
-                0,
-                1,
-                1,
-                extent - drop * 1.78,
-                drop * 0.62,
-                'L0',
-                base / 2,
-                'Z',
-              ].join(' ')
-            "
-          />
-        </clipPath>
+        <linearGradient
+          :id="fill"
+          gradientUnits="userSpaceOnUse"
+          x1="-40"
+          y1="-40"
+          x2="40"
+          y2="40"
+        >
+          <stop stop-color="#12b76a" />
+          <stop offset="1" stop-color="#0e9f9a" />
+        </linearGradient>
       </defs>
-      <foreignObject
-        x="-112"
-        y="-112"
-        width="224"
-        height="224"
-        :clip-path="'url(#' + shape + ')'"
-        ><div class="splash"
-      /></foreignObject></svg
+      <circle r="50" :fill="'url(#' + fill + ')'" />
+      <g class="eyes" fill="#fff">
+        <rect x="-24.75" y="-18.75" width="12.5" height="22.5" rx="6.25" />
+        <rect x="12.25" y="-18.75" width="12.5" height="22.5" rx="6.25" />
+      </g>
+      <path
+        d="M-15 13.5C-8.4 24.83 8.4 24.83 15 13.5"
+        fill="none"
+        stroke="#fff"
+        stroke-width="6.6"
+        stroke-linecap="round"
+      /></svg
   ></span>
 </template>
 <style scoped>
 .wordmark {
   display: inline-flex;
   align-items: center;
-  font: 900 42px/1 var(--display);
+  font: 800 42px/1 var(--display);
   text-transform: uppercase;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.052em;
 }
 .wordmark svg {
-  width: 0.88em;
-  height: 0.88em;
-  margin: -0.25em 0 0 0.08em;
+  width: 0.72em;
+  height: 0.72em;
+  /* Centred on the capitals, not on the line box */
+  margin: -0.1em 0 0 0.022em;
 }
-.splash {
-  width: 100%;
-  height: 100%;
-  background: conic-gradient(
-    from 90deg,
-    #ff5fa8,
-    #ffb547,
-    #a6e05a,
-    #3cc8f0,
-    #8f6bff,
-    #ff5fa8
-  );
+.eyes {
+  transform-origin: 0 -7.5px;
+  animation: blink 4.2s infinite;
+}
+@keyframes blink {
+  0%,
+  92%,
+  100% {
+    transform: none;
+  }
+  96% {
+    transform: scaleY(0.24);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .eyes {
+    animation: none;
+  }
 }
 </style>
