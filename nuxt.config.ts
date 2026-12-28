@@ -3,6 +3,16 @@ export default defineNuxtConfig({
   devtools: { enabled: false },
   telemetry: false,
   runtimeConfig: { lunivoMode: "", lunivoOrigin: "" },
+  routeRules: {
+    "/**": {
+      headers: {
+        // Nobody else's page may show this one inside a frame.
+        "X-Frame-Options": "DENY",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+      },
+    },
+  },
   modules: ["@nuxt/eslint"],
   css: [
     "@fontsource-variable/sofia-sans",
