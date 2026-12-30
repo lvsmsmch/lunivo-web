@@ -199,8 +199,8 @@ function swipe(e: TouchEvent) {
           referrerpolicy="no-referrer"
           alt=""
         >
+        <span class="sticker">{{ labels.spotlight[lang] }}</span>
         <div class="daily-copy">
-          <span class="sticker">{{ labels.spotlight[lang] }}</span>
           <h2>{{ star.name }}</h2>
           <p>{{ star.description }}</p>
           <button

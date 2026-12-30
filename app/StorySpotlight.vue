@@ -23,8 +23,8 @@ const t = (key: keyof typeof labels) => labels[key][props.lang];
     @click="$emit('open', star.id)"
   >
     <img :key="star.id" class="cover" :src="'/' + star.id + '.jpg'" alt="" >
+    <span class="sticker">{{ t("spotlight") }}</span>
     <div class="daily-copy" aria-live="polite">
-      <span class="sticker">{{ t("spotlight") }}</span>
       <h2>{{ star.name }}</h2>
       <p>{{ star.role[lang] }}</p>
       <button class="primary" @click.stop="$emit('open', star.id)">

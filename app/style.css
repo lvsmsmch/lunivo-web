@@ -1,5 +1,5 @@
 /* Tokens follow the Android app: warm black, one mint gradient, white for
-   whatever is selected, and the rainbow only in the mark and the sticker. */
+   whatever is selected. */
 :root {
   color-scheme: dark;
   --bg: #0b0a09;
@@ -10,7 +10,6 @@
   --dim: #b3aca2;
   --count: #3ddc97;
   --brand: linear-gradient(100deg, #12b76a, #0e9f9a);
-  --story: linear-gradient(100deg, #ff5fa8, #ffb547 55%, #a6e05a);
   --display: "Sofia Sans Extra Condensed Variable", sans-serif;
   --pad: clamp(24px, 3.6vw, 56px);
   font:
@@ -413,7 +412,10 @@ footer a {
   position: relative;
   isolation: isolate;
   display: flex;
-  align-items: end;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
   min-height: clamp(340px, 34vw, 460px);
   padding: clamp(20px, 2.6vw, 38px);
   overflow: hidden;
@@ -453,8 +455,8 @@ footer a {
   font: 850 19px/1 var(--display);
   letter-spacing: 0.02em;
   text-transform: uppercase;
-  color: #1c1208;
-  background: var(--story);
+  color: #fff;
+  background: var(--brand);
   border-radius: 7px;
   transform: rotate(-3deg);
 }
